@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "lastUpdated": 1791806134312,
+  "lastUpdated": 1791808563519,
   "settings": {
     "clientId": "563555596995679",
     "defaultCountry": "ar",
@@ -20,37 +20,47 @@
   },
   "tokens": [
     {
-      "id": "meli_64861747_1791806133668",
+      "id": "meli_64861747_1791807070375",
       "userId": 64861747,
       "nickname": "FLEABASS40",
       "email": "fleabass@gmail.com",
-      "supabaseUserId": "e082478c-abce-4953-839b-4b62b9e47d07",
+      "supabaseUserId": "f5d0b2e6-87fe-41f0-b27c-41d16c8f4864",
       "supabaseUserEmail": "fleabass@gmail.com",
       "siteId": "MLA",
       "country": "ar",
       "tokenType": "Bearer",
       "expiresIn": 21600,
-      "expiresAt": 1791827733667,
+      "expiresAt": 1791828707511,
       "scope": "offline_access read urn:global:admin:info:/read-only urn:global:admin:info:/read-write urn:global:admin:oauth:/read-only urn:global:admin:oauth:/read-write urn:global:admin:users:/read-only urn:ml:all:comunication:/read-only urn:ml:all:publish-sync:/read-only urn:ml:mktp:comunication:/read-only urn:ml:mktp:publish-sync:/read-only write",
       "encryptedAccessToken": {
-        "iv": "d0c97d26937c49c3ed81a8cf",
-        "tag": "c67bc9483ade39fee2f6e0cef5ebdd31",
-        "data": "7b772bf272228f94b87490b00fe11d5e458db78ea5a5b26354d115a2c805975405988ebc59cae1d5385a06222e001e524e6685d336dd11a0f820b0faa822ad3be9c1e0831cae1dc1",
+        "iv": "e2bb7f8e605d55f62923ac7f",
+        "tag": "2c647be16ad50c26608209d985c7dacd",
+        "data": "771e9ec465476556a9d58b329f21b6d9d5745047f301266434c3b88a42ba297887c08ebc7ca92289e40993ab543b6ab6a6388a4338a1e1a0c90b65701ab638baf2dc37411d63598a",
         "algorithm": "aes-256-gcm"
       },
       "encryptedRefreshToken": {
-        "iv": "cdf4004107aef40fd98f1bd5",
-        "tag": "bb74037a008e353466e3c5a2a3c7bf4b",
-        "data": "f94d1473f1fbae8829955f836a1490adc8a03e5e83a5b8ff26744e7a3cea21eea6eccdab",
+        "iv": "cf6f49e8a167ed9455410656",
+        "tag": "ebf19dfac2493850fa3eaa854b6bcdb4",
+        "data": "521272a34a19e0dc927fb4f23caa48353c75716494aa7eacae23190e7d1a624fbb4bef68",
         "algorithm": "aes-256-gcm"
       },
-      "createdAt": 1791806133667,
-      "updatedAt": 1791806133667,
+      "createdAt": 1791807070374,
+      "updatedAt": 1791807107511,
       "status": "active",
       "refreshCount": 0,
       "auditLogs": [
         {
-          "timestamp": 1791806133667,
+          "timestamp": 1791807107511,
+          "action": "INITIAL_AUTH",
+          "details": "Autorización exitosa de vendedor. Cifrado AES-256-GCM."
+        },
+        {
+          "timestamp": 1791807097843,
+          "action": "INITIAL_AUTH",
+          "details": "Autorización exitosa de vendedor. Cifrado AES-256-GCM."
+        },
+        {
+          "timestamp": 1791807070374,
           "action": "INITIAL_AUTH",
           "details": "Autorización exitosa de vendedor. Cifrado AES-256-GCM."
         }
@@ -99,8 +109,8 @@
   ],
   "states": [
     {
-      "state": "6e369d642c55663ddf36fd4ee02c3997",
-      "createdAt": 1791805496685,
+      "state": "afabd71588699640cd609c51f7c58a73",
+      "createdAt": 1791808563519,
       "country": "ar",
       "redirectUri": "https://ais-dev-w2kljcannn655ojhtmguun-46968805981.us-west1.run.app/auth/callback",
       "supabaseUserEmail": "",

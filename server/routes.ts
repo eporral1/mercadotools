@@ -91,6 +91,13 @@ async function isCallerAdmin(req: Request): Promise<boolean> {
 }
 
 /**
+ * Root API endpoint
+ */
+apiRouter.get('/', (_req: Request, res: Response) => {
+  res.json({ ok: true, message: 'Mercado Libre WhatsApp Notifier API' });
+});
+
+/**
  * Status endpoint
  */
 apiRouter.get('/status', (req: Request, res: Response) => {

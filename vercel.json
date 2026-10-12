@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "rewrites": [
+    {
+      "source": "/auth/:match*",
+      "destination": "/api"
+    },
+    {
+      "source": "/api/:match*",
+      "destination": "/api"
+    },
+    {
+      "source": "/((?!api|auth).*)",
+      "destination": "/index.html"
+    }
+  ]
+}
