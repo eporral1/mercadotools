@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mercado Libre OAuth & Secure DB Hub</title>
+    <meta name="description" content="Circuito completo de autenticación OAuth 2.0 de Mercado Libre con almacenamiento seguro cifrado en base de datos, rotación de tokens y exportador PHP." />
+    <meta property="og:title" content="Mercado Libre OAuth & Secure DB Hub" />
+    <meta property="og:description" content="Circuito completo de autenticación OAuth 2.0 de Mercado Libre con almacenamiento seguro cifrado en base de datos, rotación de tokens y exportador PHP." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      (function() {
+        try {
+          var nativeFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
+          var activeFetch = nativeFetch;
+          Object.defineProperty(window, 'fetch', {
+            configurable: true,
+            enumerable: true,
+            get: function() {
+              return activeFetch;
+            },
+            set: function(fn) {
+              activeFetch = typeof fn === 'function' ? fn : nativeFetch;
+            }
+          });
+        } catch (_) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

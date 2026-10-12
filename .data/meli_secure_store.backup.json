@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "lastUpdated": 1791806134312,
+  "settings": {
+    "clientId": "563555596995679",
+    "defaultCountry": "ar",
+    "encryptedClientSecret": {
+      "iv": "44b20e0cf0fc9b1a73566060",
+      "tag": "3142d9587dfdc092dc49b149b9d0d6a8",
+      "data": "0e04581ab3962d8ca7ac49ee5eac84c89382df70fbdae87a5c45e0a2ebc0a99f",
+      "algorithm": "aes-256-gcm"
+    },
+    "supabaseUrl": "https://djnvbrmtitvjbrcxgtaw.supabase.co",
+    "encryptedSupabaseKey": {
+      "iv": "7750c76d4b229b85c0f8e9e5",
+      "tag": "edac5ab09d792f749825dcc965c49fc7",
+      "data": "374303f7dd04f7c69642f720a722aaaaaa6ce74ddbc4c62643f058f2fe3fbf5f75783e04a62cdccbdfbde8b7adc5b475effef5dcaadac4cd3b52ac6609167aaaeb14e6437c2d1b1cad2bc7940c8d7876b8e9bbbac00a7ee996f601fd29f766da282fab86bed8b77b3b76dc159835e71f807acb842f44f6bf6336c9294e1b63e601eb680e0329f658ca58c8dd1cdd9e0f8bb426d96af19f9ef0ebd8ab72c3a20c2635eea2d46104b8a6128df4eb3010fd056d014f104ae8dde3bb3c43f4556626658b0d4c42f69df43c67a1b2170ccb524658c4830ba8c058cfed86",
+      "algorithm": "aes-256-gcm"
+    }
+  },
+  "tokens": [
+    {
+      "id": "meli_64861747_1791806133668",
+      "userId": 64861747,
+      "nickname": "FLEABASS40",
+      "email": "fleabass@gmail.com",
+      "supabaseUserId": "e082478c-abce-4953-839b-4b62b9e47d07",
+      "supabaseUserEmail": "fleabass@gmail.com",
+      "siteId": "MLA",
+      "country": "ar",
+      "tokenType": "Bearer",
+      "expiresIn": 21600,
+      "expiresAt": 1791827733667,
+      "scope": "offline_access read urn:global:admin:info:/read-only urn:global:admin:info:/read-write urn:global:admin:oauth:/read-only urn:global:admin:oauth:/read-write urn:global:admin:users:/read-only urn:ml:all:comunication:/read-only urn:ml:all:publish-sync:/read-only urn:ml:mktp:comunication:/read-only urn:ml:mktp:publish-sync:/read-only write",
+      "encryptedAccessToken": {
+        "iv": "d0c97d26937c49c3ed81a8cf",
+        "tag": "c67bc9483ade39fee2f6e0cef5ebdd31",
+        "data": "7b772bf272228f94b87490b00fe11d5e458db78ea5a5b26354d115a2c805975405988ebc59cae1d5385a06222e001e524e6685d336dd11a0f820b0faa822ad3be9c1e0831cae1dc1",
+        "algorithm": "aes-256-gcm"
+      },
+      "encryptedRefreshToken": {
+        "iv": "cdf4004107aef40fd98f1bd5",
+        "tag": "bb74037a008e353466e3c5a2a3c7bf4b",
+        "data": "f94d1473f1fbae8829955f836a1490adc8a03e5e83a5b8ff26744e7a3cea21eea6eccdab",
+        "algorithm": "aes-256-gcm"
+      },
+      "createdAt": 1791806133667,
+      "updatedAt": 1791806133667,
+      "status": "active",
+      "refreshCount": 0,
+      "auditLogs": [
+        {
+          "timestamp": 1791806133667,
+          "action": "INITIAL_AUTH",
+          "details": "Autorización exitosa de vendedor. Cifrado AES-256-GCM."
+        }
+      ],
+      "rawMetadata": {
+        "sellerReputation": {
+          "level_id": null,
+          "power_seller_status": null,
+          "transactions": {
+            "canceled": 0,
+            "completed": 0,
+            "period": "historic",
+            "ratings": {
+              "negative": 0,
+              "neutral": 0,
+              "positive": 0
+            },
+            "total": 0
+          },
+          "metrics": {
+            "sales": {
+              "period": "60 months",
+              "completed": 0
+            },
+            "claims": {
+              "period": "60 months",
+              "rate": 0,
+              "value": 0
+            },
+            "delayed_handling_time": {
+              "period": "60 months",
+              "rate": 0,
+              "value": 0
+            },
+            "cancellations": {
+              "period": "60 months",
+              "rate": 0,
+              "value": 0
+            }
+          }
+        },
+        "permalink": "http://perfil.mercadolibre.com.ar/FLEABASS40",
+        "userType": "normal"
+      }
+    }
+  ],
+  "states": [
+    {
+      "state": "6e369d642c55663ddf36fd4ee02c3997",
+      "createdAt": 1791805496685,
+      "country": "ar",
+      "redirectUri": "https://ais-dev-w2kljcannn655ojhtmguun-46968805981.us-west1.run.app/auth/callback",
+      "supabaseUserEmail": "",
+      "supabaseUserId": ""
+    }
+  ]
+}

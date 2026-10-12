@@ -1,0 +1,6 @@
+{
+  "name": "Mercado Libre OAuth & Secure DB Hub",
+  "description": "Circuito completo de autenticación OAuth 2.0 de Mercado Libre con almacenamiento seguro cifrado en base de datos, rotación de tokens y exportador PHP.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
