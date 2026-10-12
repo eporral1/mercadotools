@@ -35,24 +35,30 @@ app.use('/api', apiRouter);
  * Supports both /auth/mercadolibre and /api/auth/mercadolibre
  */
 const authMeliHandler = (req: Request, res: Response) => {
-  const creds = getRawClientCredentials();
-  if (!creds.clientId) {
-    return res.redirect('/?error=unconfigured');
+  try {
+    const creds = getRawClientCredentials();
+    if (!creds.clientId) {
+      console.warn('MELI_CLIENT_ID not configured, redirecting to /settings');
+      return res.redirect('/settings?error=missing_credentials');
+    }
+    const country = creds.country || 'ar';
+    const userEmail = (req.query.userEmail as string || req.query.email as string || '').trim();
+    const userId = (req.query.userId as string || '').trim();
+    const redirectUri = getCanonicalRedirectUri(req);
+    const state = generateRandomToken(16);
+    registerOAuthState(state, country, redirectUri, userEmail, userId);
+    const authUrl = buildAuthUrl({
+      clientId: creds.clientId,
+      redirectUri,
+      country,
+      state,
+      scope: 'read offline_access',
+    });
+    return res.redirect(authUrl);
+  } catch (err: any) {
+    console.error('Error in authMeliHandler:', err);
+    return res.status(500).send(`Error iniciando autenticación con Mercado Libre: ${err.message || 'Error desconocido'}`);
   }
-  const country = creds.country || 'ar';
-  const userEmail = (req.query.userEmail as string || req.query.email as string || '').trim();
-  const userId = (req.query.userId as string || '').trim();
-  const redirectUri = getCanonicalRedirectUri(req);
-  const state = generateRandomToken(16);
-  registerOAuthState(state, country, redirectUri, userEmail, userId);
-  const authUrl = buildAuthUrl({
-    clientId: creds.clientId,
-    redirectUri,
-    country,
-    state,
-    scope: 'read offline_access',
-  });
-  return res.redirect(authUrl);
 };
 
 app.get([

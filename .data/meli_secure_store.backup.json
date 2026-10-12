@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "lastUpdated": 1791808563519,
+  "lastUpdated": 1791810373033,
   "settings": {
     "clientId": "563555596995679",
     "defaultCountry": "ar",
@@ -30,25 +30,40 @@
       "country": "ar",
       "tokenType": "Bearer",
       "expiresIn": 21600,
-      "expiresAt": 1791828707511,
+      "expiresAt": 1791831972209,
       "scope": "offline_access read urn:global:admin:info:/read-only urn:global:admin:info:/read-write urn:global:admin:oauth:/read-only urn:global:admin:oauth:/read-write urn:global:admin:users:/read-only urn:ml:all:comunication:/read-only urn:ml:all:publish-sync:/read-only urn:ml:mktp:comunication:/read-only urn:ml:mktp:publish-sync:/read-only write",
       "encryptedAccessToken": {
-        "iv": "e2bb7f8e605d55f62923ac7f",
-        "tag": "2c647be16ad50c26608209d985c7dacd",
-        "data": "771e9ec465476556a9d58b329f21b6d9d5745047f301266434c3b88a42ba297887c08ebc7ca92289e40993ab543b6ab6a6388a4338a1e1a0c90b65701ab638baf2dc37411d63598a",
+        "iv": "05e838439af5ed2c4a7f921a",
+        "tag": "a05dbf9c88daa383866cb517d19d3e5d",
+        "data": "d62e637eb58819775a8aa059a24648f7e7344ae9b3a6a934d39d7285977da4599cd23bab5d96438dd8711d1864a4cd8da931e0eb68409cbb3e323fab70b95d7ea0ff851173820477",
         "algorithm": "aes-256-gcm"
       },
       "encryptedRefreshToken": {
-        "iv": "cf6f49e8a167ed9455410656",
-        "tag": "ebf19dfac2493850fa3eaa854b6bcdb4",
-        "data": "521272a34a19e0dc927fb4f23caa48353c75716494aa7eacae23190e7d1a624fbb4bef68",
+        "iv": "12a6f6be7c9c245726ff9640",
+        "tag": "7c1ee7133725a3ecf944dd6feabb858a",
+        "data": "6586002b9a5f5be3a8302a4b6f8559031e4c4b989a68527804e2579ae0cd427dc40af658",
         "algorithm": "aes-256-gcm"
       },
       "createdAt": 1791807070374,
-      "updatedAt": 1791807107511,
+      "updatedAt": 1791810372209,
       "status": "active",
       "refreshCount": 0,
       "auditLogs": [
+        {
+          "timestamp": 1791810372209,
+          "action": "INITIAL_AUTH",
+          "details": "Autorización exitosa de vendedor. Cifrado AES-256-GCM."
+        },
+        {
+          "timestamp": 1791810292717,
+          "action": "INITIAL_AUTH",
+          "details": "Autorización exitosa de vendedor. Cifrado AES-256-GCM."
+        },
+        {
+          "timestamp": 1791808840484,
+          "action": "INITIAL_AUTH",
+          "details": "Autorización exitosa de vendedor. Cifrado AES-256-GCM."
+        },
         {
           "timestamp": 1791807107511,
           "action": "INITIAL_AUTH",
@@ -107,14 +122,5 @@
       }
     }
   ],
-  "states": [
-    {
-      "state": "afabd71588699640cd609c51f7c58a73",
-      "createdAt": 1791808563519,
-      "country": "ar",
-      "redirectUri": "https://ais-dev-w2kljcannn655ojhtmguun-46968805981.us-west1.run.app/auth/callback",
-      "supabaseUserEmail": "",
-      "supabaseUserId": ""
-    }
-  ]
+  "states": []
 }

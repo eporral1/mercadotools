@@ -1,10 +1,23 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
 
-// Secure key directory
-const DATA_DIR = path.resolve(process.cwd(), '.data');
-const KEY_FILE = path.join(DATA_DIR, '.master_key');
+// Determine safe data directory (uses /tmp on serverless/read-only systems like Vercel)
+function getSafeDataDir(): string {
+  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return path.join(os.tmpdir(), '.data');
+  }
+  try {
+    const localDir = path.resolve(process.cwd(), '.data');
+    if (!fs.existsSync(localDir)) {
+      fs.mkdirSync(localDir, { recursive: true, mode: 0o700 });
+    }
+    return localDir;
+  } catch {
+    return path.join(os.tmpdir(), '.data');
+  }
+}
 
 // Algorithm specifications
 const ALGORITHM = 'aes-256-gcm';
@@ -20,37 +33,56 @@ export interface EncryptedPayload {
   algorithm: string;
 }
 
+let cachedMasterKey: Buffer | null = null;
+
 /**
  * Derives or loads a 32-byte master encryption key
  */
 function getMasterKey(): Buffer {
+  if (cachedMasterKey) return cachedMasterKey;
+
   // If user provided a DB_ENCRYPTION_KEY env var
   if (process.env.DB_ENCRYPTION_KEY && process.env.DB_ENCRYPTION_KEY.trim() !== '') {
     const envKey = process.env.DB_ENCRYPTION_KEY.trim();
     if (envKey.length === 64 && /^[0-9a-fA-F]+$/.test(envKey)) {
-      return Buffer.from(envKey, 'hex');
+      cachedMasterKey = Buffer.from(envKey, 'hex');
+      return cachedMasterKey;
     }
     // Derive 32 bytes from passphrase using PBKDF2
-    return crypto.pbkdf2Sync(envKey, PBKDF2_SALT, PBKDF2_ITERATIONS, 32, 'sha256');
+    cachedMasterKey = crypto.pbkdf2Sync(envKey, PBKDF2_SALT, PBKDF2_ITERATIONS, 32, 'sha256');
+    return cachedMasterKey;
   }
 
-  // Ensure .data directory exists
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-  }
+  const dataDir = getSafeDataDir();
+  const keyFile = path.join(dataDir, '.master_key');
 
   // If a persistent master key file exists
-  if (fs.existsSync(KEY_FILE)) {
-    const stored = fs.readFileSync(KEY_FILE, 'utf8').trim();
-    if (stored.length === 64) {
-      return Buffer.from(stored, 'hex');
+  try {
+    if (fs.existsSync(keyFile)) {
+      const stored = fs.readFileSync(keyFile, 'utf8').trim();
+      if (stored.length === 64) {
+        cachedMasterKey = Buffer.from(stored, 'hex');
+        return cachedMasterKey;
+      }
     }
+  } catch {
+    // Ignore read errors
   }
 
-  // Generate a brand new 256-bit cryptographically secure key and save
+  // Generate a brand new 256-bit cryptographically secure key
   const newKey = crypto.randomBytes(32);
-  fs.writeFileSync(KEY_FILE, newKey.toString('hex'), { mode: 0o600 });
-  return newKey;
+  cachedMasterKey = newKey;
+
+  try {
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    }
+    fs.writeFileSync(keyFile, newKey.toString('hex'), { mode: 0o600 });
+  } catch {
+    // If running in a read-only serverless filesystem, keep in memory without failing
+  }
+
+  return cachedMasterKey;
 }
 
 /**

@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
 import {
   encryptData,
   decryptData,
@@ -64,9 +65,20 @@ interface DatabaseSchema {
   states: OAuthStateRecord[];
 }
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
-const DB_FILE = path.join(DATA_DIR, 'meli_secure_store.json');
-const BACKUP_FILE = path.join(DATA_DIR, 'meli_secure_store.backup.json');
+function getSafeDataDir(): string {
+  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return path.join(os.tmpdir(), '.data');
+  }
+  try {
+    const localDir = path.resolve(process.cwd(), '.data');
+    if (!fs.existsSync(localDir)) {
+      fs.mkdirSync(localDir, { recursive: true, mode: 0o700 });
+    }
+    return localDir;
+  } catch {
+    return path.join(os.tmpdir(), '.data');
+  }
+}
 
 // Initialize in-memory cache
 let cachedDb: DatabaseSchema | null = null;
@@ -144,26 +156,26 @@ function getDefaultDb(): DatabaseSchema {
 export function getDb(): DatabaseSchema {
   if (cachedDb) return cachedDb;
 
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-  }
+  const dataDir = getSafeDataDir();
+  const dbFile = path.join(dataDir, 'meli_secure_store.json');
+  const backupFile = path.join(dataDir, 'meli_secure_store.backup.json');
 
-  if (fs.existsSync(DB_FILE)) {
-    try {
-      const data = fs.readFileSync(DB_FILE, 'utf8');
+  try {
+    if (fs.existsSync(dbFile)) {
+      const data = fs.readFileSync(dbFile, 'utf8');
       cachedDb = JSON.parse(data) as DatabaseSchema;
       return cachedDb;
-    } catch (err) {
-      console.error('Error reading database file, trying backup:', err);
-      if (fs.existsSync(BACKUP_FILE)) {
-        try {
-          const backupData = fs.readFileSync(BACKUP_FILE, 'utf8');
-          cachedDb = JSON.parse(backupData) as DatabaseSchema;
-          return cachedDb;
-        } catch {
-          // Fall through to default
-        }
+    }
+  } catch (err) {
+    console.warn('Error reading database file, trying backup:', err);
+    try {
+      if (fs.existsSync(backupFile)) {
+        const backupData = fs.readFileSync(backupFile, 'utf8');
+        cachedDb = JSON.parse(backupData) as DatabaseSchema;
+        return cachedDb;
       }
+    } catch {
+      // Fall through to default
     }
   }
 
@@ -173,39 +185,36 @@ export function getDb(): DatabaseSchema {
 }
 
 /**
- * Save database atomically to disk
+ * Save database atomically to disk (safe in serverless and read-only environments)
  */
 export function saveDb(db: DatabaseSchema): void {
   db.lastUpdated = Date.now();
   cachedDb = db;
 
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-  }
-
-  const jsonStr = JSON.stringify(db, null, 2);
-  const tmpFile = `${DB_FILE}.${Date.now()}.tmp`;
+  const dataDir = getSafeDataDir();
+  const dbFile = path.join(dataDir, 'meli_secure_store.json');
+  const backupFile = path.join(dataDir, 'meli_secure_store.backup.json');
 
   try {
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    }
+
+    const jsonStr = JSON.stringify(db, null, 2);
+    const tmpFile = `${dbFile}.${Date.now()}.tmp`;
+
     fs.writeFileSync(tmpFile, jsonStr, { mode: 0o600 });
-    // Keep a backup of the current file before replacing
-    if (fs.existsSync(DB_FILE)) {
+    if (fs.existsSync(dbFile)) {
       try {
-        fs.copyFileSync(DB_FILE, BACKUP_FILE);
+        fs.copyFileSync(dbFile, backupFile);
       } catch {
         // Ignore backup copy failure
       }
     }
-    fs.renameSync(tmpFile, DB_FILE);
+    fs.renameSync(tmpFile, dbFile);
   } catch (err) {
-    if (fs.existsSync(tmpFile)) {
-      try {
-        fs.unlinkSync(tmpFile);
-      } catch {
-        // Ignore unlink failure
-      }
-    }
-    throw err;
+    // In serverless read-only environments, keep changes in cachedDb without crashing
+    console.warn('Database write to disk skipped or failed (cached in-memory):', err);
   }
 }
 
