@@ -20,6 +20,7 @@ export interface StoredTokenRecord {
   nickname: string;
   email?: string;
   telefono?: string;
+  active?: boolean;
   supabaseUserId?: string;
   supabaseUserEmail?: string;
   siteId: string;
@@ -127,6 +128,7 @@ function getDefaultDb(): DatabaseSchema {
     updatedAt: now,
     lastRefreshedAt: undefined,
     status: 'active',
+    active: true,
     refreshCount: 0,
     auditLogs: [
       {

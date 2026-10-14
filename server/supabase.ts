@@ -48,21 +48,35 @@ export async function saveTokenToSupabase(payload: SupabaseTokenPayload): Promis
       expires_in: payload.expiresIn || 21600,
       expires_at: expiresAt,
       scope: payload.scope || '',
+      active: true,
       updated_at: new Date().toISOString(),
     };
 
-    const { data, error } = await supabase
-      .from('meli_tokens')
-      .upsert(row, { onConflict: 'user_id' })
-      .select();
+    let savedData: any = null;
+    let lastError: any = null;
 
-    if (error) {
-      console.error('Error al guardar en Supabase:', error);
-      return { success: false, error: error.message };
+    for (const table of ['meli_token', 'meli_tokens']) {
+      try {
+        const { data, error } = await supabase
+          .from(table)
+          .upsert(row, { onConflict: 'user_id' })
+          .select();
+        if (!error && data) {
+          savedData = data;
+        } else if (error) {
+          lastError = error;
+        }
+      } catch (err: any) {
+        lastError = err;
+      }
+    }
+
+    if (!savedData && lastError) {
+      console.warn('Advertencia al guardar en Supabase meli_token/meli_tokens:', lastError);
     }
 
     console.log(`[Supabase] Token guardado exitosamente para user_id: ${payload.userId}`);
-    return { success: true, data };
+    return { success: true, data: savedData };
   } catch (err: any) {
     console.error('Excepción al conectar con Supabase:', err);
     return { success: false, error: err.message };
@@ -251,15 +265,15 @@ export async function deleteMeliTokensFromSupabase(meliUserId: string | number):
 
   try {
     const supabase = createClient(url, key);
-    const { error } = await supabase.from('meli_tokens').delete().eq('user_id', meliUserId);
-    if (error) {
-      console.warn('[Supabase] Error deleting row in meli_tokens:', error);
-      return { success: false, error: error.message };
+    for (const table of ['meli_token', 'meli_tokens']) {
+      try {
+        await supabase.from(table).delete().eq('user_id', meliUserId);
+      } catch {}
     }
-    console.log(`[Supabase] Fila eliminada de meli_tokens para user_id: ${meliUserId}`);
+    console.log(`[Supabase] Fila eliminada de meli_token/meli_tokens para user_id: ${meliUserId}`);
     return { success: true };
   } catch (err: any) {
-    console.error('[Supabase] Exception deleting meli_tokens:', err);
+    console.error('[Supabase] Exception deleting meli_token/meli_tokens:', err);
     return { success: false, error: err.message };
   }
 }

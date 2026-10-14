@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "lastUpdated": 1791810525976,
+  "lastUpdated": 1792015090021,
   "settings": {
     "clientId": "563555596995679",
     "defaultCountry": "ar",
@@ -24,31 +24,36 @@
       "userId": 64861747,
       "nickname": "FLEABASS40",
       "email": "fleabass@gmail.com",
-      "supabaseUserId": "f5d0b2e6-87fe-41f0-b27c-41d16c8f4864",
+      "supabaseUserId": "3187235a-d0c6-40c2-ab65-10f93aa0d6c2",
       "supabaseUserEmail": "fleabass@gmail.com",
       "siteId": "MLA",
       "country": "ar",
       "tokenType": "Bearer",
       "expiresIn": 21600,
-      "expiresAt": 1791831972209,
+      "expiresAt": 1792036674719,
       "scope": "offline_access read urn:global:admin:info:/read-only urn:global:admin:info:/read-write urn:global:admin:oauth:/read-only urn:global:admin:oauth:/read-write urn:global:admin:users:/read-only urn:ml:all:comunication:/read-only urn:ml:all:publish-sync:/read-only urn:ml:mktp:comunication:/read-only urn:ml:mktp:publish-sync:/read-only write",
       "encryptedAccessToken": {
-        "iv": "05e838439af5ed2c4a7f921a",
-        "tag": "a05dbf9c88daa383866cb517d19d3e5d",
-        "data": "d62e637eb58819775a8aa059a24648f7e7344ae9b3a6a934d39d7285977da4599cd23bab5d96438dd8711d1864a4cd8da931e0eb68409cbb3e323fab70b95d7ea0ff851173820477",
+        "iv": "459659efe8b224601c416e90",
+        "tag": "b559a8a0cba6223cbb31a1b117af5962",
+        "data": "08291e8921dc881a68f9f088c1d8e4c19bfb111aae2653a5da2cc5438f633decb5a53fc26f359363c2bbba9a7b08a160e6a94ae94dfafae502d97db18bc9b37a08ada9b35c3a0cad",
         "algorithm": "aes-256-gcm"
       },
       "encryptedRefreshToken": {
-        "iv": "12a6f6be7c9c245726ff9640",
-        "tag": "7c1ee7133725a3ecf944dd6feabb858a",
-        "data": "6586002b9a5f5be3a8302a4b6f8559031e4c4b989a68527804e2579ae0cd427dc40af658",
+        "iv": "d2cc9f120eace55b10bc87ea",
+        "tag": "96c86cbb4a99ed116f0486390dc4dc22",
+        "data": "c1866ae44502082436163f86863eb9048d89d8c6d932d9752f885559219aaa050e0f4c7e",
         "algorithm": "aes-256-gcm"
       },
       "createdAt": 1791807070374,
-      "updatedAt": 1791810372209,
+      "updatedAt": 1792015090021,
       "status": "active",
       "refreshCount": 0,
       "auditLogs": [
+        {
+          "timestamp": 1792015074719,
+          "action": "INITIAL_AUTH",
+          "details": "Autorización exitosa de vendedor. Cifrado AES-256-GCM."
+        },
         {
           "timestamp": 1791810372209,
           "action": "INITIAL_AUTH",
@@ -119,17 +124,10 @@
         },
         "permalink": "http://perfil.mercadolibre.com.ar/FLEABASS40",
         "userType": "normal"
-      }
+      },
+      "active": true,
+      "telefono": "5492236633199"
     }
   ],
-  "states": [
-    {
-      "state": "b6d3f12913774d7404c5e3592ea72df8",
-      "createdAt": 1791810525976,
-      "country": "ar",
-      "redirectUri": "https://ais-dev-w2kljcannn655ojhtmguun-46968805981.us-west1.run.app/auth/callback",
-      "supabaseUserEmail": "",
-      "supabaseUserId": ""
-    }
-  ]
+  "states": []
 }

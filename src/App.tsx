@@ -65,6 +65,7 @@ interface SellerProfile {
     siteId: string;
     status: string;
     telefono?: string | null;
+    active?: boolean;
     isReady?: boolean;
     connectedAt: number;
   } | null;
@@ -146,7 +147,7 @@ export default function App() {
   const devCallbackUrl = 'https://ais-dev-w2kljcannn655ojhtmguun-46968805981.us-west1.run.app/auth/callback';
   const prodCallbackUrl = 'https://ais-pre-w2kljcannn655ojhtmguun-46968805981.us-west1.run.app/auth/callback';
 
-  const supabaseSqlScript = `-- 1. Crea la tabla meli_tokens en el SQL Editor de Supabase
+  const supabaseSqlScript = `-- 1. Crea la tabla meli_token o meli_tokens en el SQL Editor de Supabase
 CREATE TABLE IF NOT EXISTS meli_tokens (
     user_id BIGINT PRIMARY KEY,
     nickname TEXT,
@@ -157,9 +158,15 @@ CREATE TABLE IF NOT EXISTS meli_tokens (
     expires_in INTEGER,
     expires_at TIMESTAMPTZ,
     scope TEXT,
+    telefono TEXT,
+    active BOOLEAN DEFAULT true,
     updated_at TIMESTAMPTZ DEFAULT NOW(),
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Si ya tienes la tabla creada, agrega el campo active y telefono:
+-- ALTER TABLE meli_tokens ADD COLUMN IF NOT EXISTS active BOOLEAN DEFAULT true;
+-- ALTER TABLE meli_tokens ADD COLUMN IF NOT EXISTS telefono TEXT;
 
 -- 2. Habilita RLS (Row Level Security)
 ALTER TABLE meli_tokens ENABLE ROW LEVEL SECURITY;
@@ -725,6 +732,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
           user: {
             ...sellerProfile.user,
             telefono: data.telefono,
+            active: data.active !== undefined ? data.active : true,
             isReady: true,
           },
         });
@@ -734,6 +742,50 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
       showToast(err.message || 'Error al guardar el teléfono', 'error');
     } finally {
       setSavingPhone(false);
+    }
+  };
+
+  const [updatingActive, setUpdatingActive] = useState(false);
+
+  const handleToggleActive = async (newActiveState: boolean) => {
+    if (!sellerProfile?.user?.telefono && newActiveState) {
+      showToast('Configura primero tu número de WhatsApp para activar las notificaciones', 'info');
+      setIsEditingPhone(true);
+      return;
+    }
+    try {
+      setUpdatingActive(true);
+      const res = await fetch('/api/user/active', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          meliUserId: sellerProfile?.user?.userId,
+          userEmail: user?.email,
+          active: newActiveState,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Error al cambiar el estado de notificaciones');
+
+      if (sellerProfile?.user) {
+        setSellerProfile({
+          ...sellerProfile,
+          user: {
+            ...sellerProfile.user,
+            active: data.active,
+          },
+        });
+      }
+      showToast(
+        newActiveState
+          ? '🔔 Notificaciones activadas: recibirás los mensajes de compradores en WhatsApp.'
+          : '🔕 Notificaciones pausadas: no se enviarán mensajes a tu WhatsApp hasta que las vuelvas a activar.',
+        newActiveState ? 'success' : 'info'
+      );
+    } catch (err: any) {
+      showToast(err.message || 'Error al cambiar estado de notificaciones', 'error');
+    } finally {
+      setUpdatingActive(false);
     }
   };
 
@@ -1678,6 +1730,15 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
                         {userProfile.telefono || '⚠️ No configurado'}
                       </strong>
                     </div>
+
+                    <div style={{ background: '#f8fafc', padding: '16px', borderRadius: '10px', border: '1px solid #eef2f6' }}>
+                      <span style={{ fontSize: '11px', textTransform: 'uppercase', color: '#637487', fontWeight: 700, letterSpacing: '0.5px', display: 'block', marginBottom: '4px' }}>
+                        Estado Notificaciones
+                      </span>
+                      <strong style={{ fontSize: '15px', color: !userProfile.telefono ? '#dc2626' : (userProfile.active !== false ? '#15803d' : '#b45309') }}>
+                        {!userProfile.telefono ? '⚠️ Pendiente teléfono' : (userProfile.active !== false ? '🟢 Activas' : '⏸️ Desactivadas')}
+                      </strong>
+                    </div>
                   </div>
 
                   {/* WhatsApp Phone Setup Form / Active Status Banner */}
@@ -1743,34 +1804,138 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
                       </div>
                     </div>
                   ) : (
-                    <div style={{ background: '#e6f7ee', border: '1px solid #c3edd7', borderRadius: '14px', padding: '20px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', marginTop: '16px', flexWrap: 'wrap' }}>
+                    <div style={{
+                      background: userProfile.active !== false ? '#e6f7ee' : '#fffbeb',
+                      border: `1px solid ${userProfile.active !== false ? '#c3edd7' : '#fcd34d'}`,
+                      borderRadius: '14px',
+                      padding: '20px 24px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '16px',
+                      marginTop: '16px',
+                      flexWrap: 'wrap',
+                      transition: 'all 0.2s ease',
+                    }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-                        <div style={{ width: '44px', height: '44px', borderRadius: '50%', background: '#16a765', color: '#fff', display: 'grid', placeItems: 'center', fontSize: '22px', flexShrink: 0 }}>
-                          ✓
+                        <div style={{
+                          width: '44px',
+                          height: '44px',
+                          borderRadius: '50%',
+                          background: userProfile.active !== false ? '#16a765' : '#f59e0b',
+                          color: '#fff',
+                          display: 'grid',
+                          placeItems: 'center',
+                          fontSize: '22px',
+                          flexShrink: 0
+                        }}>
+                          {userProfile.active !== false ? '✓' : '⏸️'}
                         </div>
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <strong style={{ color: '#0d8b53', fontSize: '15px' }}>
-                              Cuenta lista para recibir notificaciones
+                            <strong style={{ color: userProfile.active !== false ? '#0d8b53' : '#92400e', fontSize: '15px' }}>
+                              {userProfile.active !== false ? 'Cuenta lista para recibir notificaciones' : 'Notificaciones de WhatsApp pausadas'}
                             </strong>
-                            <span style={{ background: '#c3edd7', color: '#0d8b53', fontSize: '11px', fontWeight: 800, padding: '2px 8px', borderRadius: '12px' }}>
-                              ACTIVA
+                            <span style={{
+                              background: userProfile.active !== false ? '#c3edd7' : '#fef3c7',
+                              color: userProfile.active !== false ? '#0d8b53' : '#b45309',
+                              fontSize: '11px',
+                              fontWeight: 800,
+                              padding: '2px 8px',
+                              borderRadius: '12px',
+                              border: `1px solid ${userProfile.active !== false ? '#a7f3d0' : '#fde68a'}`,
+                            }}>
+                              {userProfile.active !== false ? 'ACTIVA' : 'PAUSADA'}
                             </span>
                           </div>
-                          <p style={{ margin: '4px 0 0', color: '#2f5944', fontSize: '13px', lineHeight: 1.4 }}>
-                            Las preguntas de tus compradores se enviarán a tu WhatsApp: <strong style={{ color: '#0f5132' }}>{userProfile.telefono}</strong>
+                          <p style={{ margin: '4px 0 0', color: userProfile.active !== false ? '#2f5944' : '#78350f', fontSize: '13px', lineHeight: 1.4 }}>
+                            {userProfile.active !== false
+                              ? <>Las preguntas de tus compradores se enviarán a tu WhatsApp: <strong style={{ color: '#0f5132' }}>{userProfile.telefono}</strong></>
+                              : <>Tu número está configurado (<strong style={{ color: '#78350f' }}>{userProfile.telefono}</strong>), pero las notificaciones están temporalmente desactivadas.</>}
                           </p>
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => { setIsEditingPhone(true); setPhoneInput(userProfile.telefono || ''); }}
-                        style={{ background: '#fff', border: '1px solid #a7f3d0', color: '#0d8b53', padding: '8px 16px', borderRadius: '8px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', transition: 'all 0.15s ease' }}
+                        style={{ background: '#fff', border: '1px solid #cbd5e1', color: '#334155', padding: '8px 16px', borderRadius: '8px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', transition: 'all 0.15s ease' }}
                       >
                         Cambiar número
                       </button>
                     </div>
                   )}
+
+                  {/* Checkbox para Activar / Desactivar Notificaciones (campo boolean 'active' en meli_token) */}
+                  <div style={{
+                    background: userProfile.active !== false ? '#f0fdf4' : '#fefce8',
+                    border: `1.5px solid ${userProfile.active !== false ? '#86efac' : '#fde047'}`,
+                    borderRadius: '14px',
+                    padding: '18px 22px',
+                    marginTop: '14px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '14px',
+                    boxShadow: '0 2px 6px rgba(0,0,0,0.02)',
+                    transition: 'all 0.2s ease',
+                  }}>
+                    <label style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '14px',
+                      cursor: (!userProfile.telefono || updatingActive) ? 'not-allowed' : 'pointer',
+                      margin: 0,
+                      userSelect: 'none',
+                      flex: '1 1 320px',
+                    }}>
+                      <input
+                        type="checkbox"
+                        checked={userProfile.active !== false}
+                        disabled={!userProfile.telefono || updatingActive}
+                        onChange={(e) => handleToggleActive(e.target.checked)}
+                        style={{
+                          width: '24px',
+                          height: '24px',
+                          accentColor: '#16a765',
+                          cursor: (!userProfile.telefono || updatingActive) ? 'not-allowed' : 'pointer',
+                          flexShrink: 0,
+                        }}
+                      />
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <strong style={{ fontSize: '15px', color: '#1e293b' }}>
+                            Recibir notificaciones por WhatsApp
+                          </strong>
+                          <span style={{
+                            background: userProfile.active !== false ? '#dcfce7' : '#fef3c7',
+                            color: userProfile.active !== false ? '#15803d' : '#b45309',
+                            fontSize: '11px',
+                            fontWeight: 800,
+                            padding: '2px 8px',
+                            borderRadius: '12px',
+                            border: `1px solid ${userProfile.active !== false ? '#bbf7d0' : '#fde68a'}`,
+                          }}>
+                            {userProfile.active !== false ? '🟢 ACTIVADO' : '⏸️ DESACTIVADO'}
+                          </span>
+                        </div>
+                        <p style={{ margin: '3px 0 0', fontSize: '13px', color: userProfile.active !== false ? '#166534' : '#92400e', lineHeight: 1.4 }}>
+                          {!userProfile.telefono
+                            ? 'Debes ingresar tu número de WhatsApp arriba para poder activar las notificaciones.'
+                            : userProfile.active !== false
+                            ? 'Activo: cada nueva pregunta o evento de Mercado Libre se enviará a tu WhatsApp. Desmarca para pausar.'
+                            : 'Pausado: el servicio está desactivado. Marca la casilla para reactivar el envío a tu WhatsApp.'}
+                        </p>
+                      </div>
+                    </label>
+
+                    {updatingActive && (
+                      <span style={{ fontSize: '12px', color: '#64748b', fontStyle: 'italic', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span style={{ display: 'inline-block', width: '10px', height: '10px', border: '2px solid #16a765', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }}></span>
+                        Guardando en meli_token...
+                      </span>
+                    )}
+                  </div>
 
                   <div style={{ marginTop: '28px', paddingTop: '20px', borderTop: '1px solid #e5ebef', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
                     <button

@@ -203,39 +203,48 @@ apiRouter.get('/user/profile', async (req: Request, res: Response) => {
         (t.email && t.email.toLowerCase() === userEmail)
       );
     } else if (userId) {
-      matched = tokens.find((t) => t.supabaseUserId === userId);
+      matched = tokens.find((t) => String(t.supabaseUserId) === String(userId) || String(t.userId) === String(userId));
     }
   }
 
-  // If not in local memory, check Supabase table meli_tokens
+  // If not in local memory, check Supabase table meli_token / meli_tokens
   if (!matched) {
     const { url, key, isConfigured } = getRawSupabaseCredentials();
     if (isConfigured) {
       try {
         const { createClient } = await import('@supabase/supabase-js');
         const supabase = createClient(url, key);
-        let q = supabase.from('meli_tokens').select('*');
-        if (userEmail) {
-          q = q.eq('email', userEmail);
-        } else if (userId) {
-          q = q.eq('user_id', userId);
-        }
-        const { data: meliRows } = await q.limit(1);
-        if (meliRows && meliRows.length > 0) {
-          const row = meliRows[0];
-          matched = {
-            userId: row.user_id,
-            nickname: row.nickname,
-            email: row.email,
-            country: row.pais ? row.pais.toLowerCase() : 'ar',
-            siteId: row.pais === 'AR' ? 'MLA' : (row.pais ? `ML${row.pais.toUpperCase()}` : 'MLA'),
-            telefono: row.telefono || '',
-            createdAt: new Date(row.created_at || Date.now()).getTime(),
-            updatedAt: new Date(row.updated_at || Date.now()).getTime(),
-          };
+        const tables = ['meli_token', 'meli_tokens'];
+        for (const table of tables) {
+          try {
+            let q = supabase.from(table).select('*');
+            if (userEmail) {
+              q = q.eq('email', userEmail);
+            } else if (userId) {
+              q = q.eq('user_id', userId);
+            }
+            const { data: meliRows, error } = await q.limit(1);
+            if (!error && meliRows && meliRows.length > 0) {
+              const row = meliRows[0];
+              matched = {
+                userId: row.user_id,
+                nickname: row.nickname,
+                email: row.email,
+                country: row.pais ? row.pais.toLowerCase() : 'ar',
+                siteId: row.pais === 'AR' ? 'MLA' : (row.pais ? `ML${row.pais.toUpperCase()}` : 'MLA'),
+                telefono: row.telefono || '',
+                active: row.active !== undefined ? Boolean(row.active) : true,
+                createdAt: new Date(row.created_at || Date.now()).getTime(),
+                updatedAt: new Date(row.updated_at || Date.now()).getTime(),
+              };
+              break;
+            }
+          } catch {
+            // Check next table
+          }
         }
       } catch (err) {
-        console.warn('Error fetching meli_tokens from Supabase:', err);
+        console.warn('Error fetching meli_token from Supabase:', err);
       }
     }
   }
@@ -244,23 +253,36 @@ apiRouter.get('/user/profile', async (req: Request, res: Response) => {
     return res.json({ connected: false, user: null });
   }
 
-  // Get telefono from DB record or Supabase meli_tokens table
+  // Get telefono and active from DB record or Supabase meli_token / meli_tokens table
   let telefono = (matched as any).telefono || '';
+  let activeState = (matched as any).active !== undefined ? Boolean((matched as any).active) : true;
+
   const { url, key, isConfigured } = getRawSupabaseCredentials();
   if (isConfigured && matched.userId) {
     try {
       const { createClient } = await import('@supabase/supabase-js');
       const supabase = createClient(url, key);
-      const { data: meliRow } = await supabase
-        .from('meli_tokens')
-        .select('telefono')
-        .eq('user_id', matched.userId)
-        .maybeSingle();
-      if (meliRow && meliRow.telefono) {
-        telefono = meliRow.telefono;
+      const tables = ['meli_token', 'meli_tokens'];
+      for (const table of tables) {
+        try {
+          const { data: meliRow, error } = await supabase
+            .from(table)
+            .select('telefono, active')
+            .eq('user_id', matched.userId)
+            .maybeSingle();
+          if (!error && meliRow) {
+            if (meliRow.telefono) {
+              telefono = meliRow.telefono;
+            }
+            if (meliRow.active !== undefined && meliRow.active !== null) {
+              activeState = Boolean(meliRow.active);
+            }
+            break;
+          }
+        } catch {}
       }
     } catch (sbErr) {
-      console.warn('Error reading telefono from Supabase meli_tokens:', sbErr);
+      console.warn('Error reading telefono/active from Supabase meli_token:', sbErr);
     }
   }
 
@@ -271,19 +293,20 @@ apiRouter.get('/user/profile', async (req: Request, res: Response) => {
     user: {
       userId: matched.userId,
       nickname: matched.nickname || `Usuario ${matched.userId}`,
-      email: matched.email || matched.supabaseUserEmail || '',
+      email: matched.email || (matched as any).supabaseUserEmail || '',
       country: matched.country || 'ar',
       siteId: matched.siteId || 'MLA',
       status: 'active',
       telefono: telefono || null,
+      active: activeState,
       isReady,
-      connectedAt: matched.createdAt || matched.updatedAt || Date.now(),
+      connectedAt: matched.createdAt || (matched as any).updatedAt || Date.now(),
     },
   });
 });
 
 /**
- * Save / Update WhatsApp phone number for notifications in meli_tokens
+ * Save / Update WhatsApp phone number for notifications in meli_token / meli_tokens
  */
 apiRouter.post('/user/phone', async (req: Request, res: Response) => {
   const { meliUserId, userEmail, telefono } = req.body;
@@ -307,36 +330,38 @@ apiRouter.post('/user/phone', async (req: Request, res: Response) => {
 
   if (tokenRecord) {
     tokenRecord.telefono = cleanPhone;
+    if (tokenRecord.active === undefined) {
+      tokenRecord.active = true;
+    }
     tokenRecord.updatedAt = Date.now();
     saveDb(db);
   }
 
-  // Save to Supabase table meli_tokens in column telefono
+  // Save to Supabase tables meli_token & meli_tokens in column telefono
   const { url, key, isConfigured } = getRawSupabaseCredentials();
   if (isConfigured) {
     try {
       const { createClient } = await import('@supabase/supabase-js');
       const supabase = createClient(url, key);
-      if (meliUserId) {
-        await supabase
-          .from('meli_tokens')
-          .update({
+      const tables = ['meli_token', 'meli_tokens'];
+      for (const table of tables) {
+        try {
+          let q = supabase.from(table).update({
             telefono: cleanPhone,
+            active: tokenRecord?.active !== undefined ? tokenRecord.active : true,
             updated_at: new Date().toISOString(),
-          })
-          .eq('user_id', meliUserId);
-      } else if (userEmail) {
-        await supabase
-          .from('meli_tokens')
-          .update({
-            telefono: cleanPhone,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('email', userEmail);
+          });
+          if (meliUserId) {
+            q = q.eq('user_id', meliUserId);
+          } else if (userEmail) {
+            q = q.eq('email', userEmail);
+          }
+          await q;
+        } catch {}
       }
-      console.log(`[Supabase] Teléfono guardado en meli_tokens: ${cleanPhone}`);
+      console.log(`[Supabase] Teléfono guardado en meli_token/meli_tokens: ${cleanPhone}`);
     } catch (sbErr) {
-      console.warn('Error saving telefono to Supabase meli_tokens:', sbErr);
+      console.warn('Error saving telefono to Supabase meli_token:', sbErr);
     }
   }
 
@@ -344,6 +369,69 @@ apiRouter.post('/user/phone', async (req: Request, res: Response) => {
     success: true,
     message: 'Número de WhatsApp guardado exitosamente. Tu cuenta ya está lista para recibir notificaciones.',
     telefono: cleanPhone,
+    active: tokenRecord?.active !== undefined ? tokenRecord.active : true,
+  });
+});
+
+/**
+ * Toggle notifications (active/inactive) in meli_token / meli_tokens
+ */
+apiRouter.post('/user/active', async (req: Request, res: Response) => {
+  const { meliUserId, userEmail, active } = req.body;
+  if (typeof active !== 'boolean') {
+    return res.status(400).json({ error: 'El parámetro active debe ser true o false' });
+  }
+
+  const db = getDb();
+  let tokenRecord = null;
+  if (meliUserId) {
+    tokenRecord = db.tokens.find((t) => String(t.userId) === String(meliUserId));
+  }
+  if (!tokenRecord && userEmail) {
+    const cleanEmail = String(userEmail).toLowerCase().trim();
+    tokenRecord = db.tokens.find((t) => 
+      (t.email && t.email.toLowerCase() === cleanEmail) ||
+      (t.supabaseUserEmail && t.supabaseUserEmail.toLowerCase() === cleanEmail)
+    );
+  }
+
+  if (tokenRecord) {
+    tokenRecord.active = active;
+    tokenRecord.updatedAt = Date.now();
+    saveDb(db);
+  }
+
+  // Update Supabase meli_token and meli_tokens tables
+  const { url, key, isConfigured } = getRawSupabaseCredentials();
+  if (isConfigured) {
+    try {
+      const { createClient } = await import('@supabase/supabase-js');
+      const supabase = createClient(url, key);
+      const tables = ['meli_token', 'meli_tokens'];
+      for (const table of tables) {
+        try {
+          let q = supabase.from(table).update({
+            active,
+            updated_at: new Date().toISOString(),
+          });
+          if (meliUserId) {
+            q = q.eq('user_id', meliUserId);
+          } else if (userEmail) {
+            q = q.eq('email', userEmail);
+          }
+          await q;
+        } catch {}
+      }
+      console.log(`[Supabase] Estado active = ${active} actualizado en meli_token/meli_tokens`);
+    } catch (sbErr) {
+      console.warn('Error updating active in Supabase meli_token:', sbErr);
+    }
+  }
+
+  res.json({
+    success: true,
+    message: active ? 'Notificaciones activadas' : 'Notificaciones desactivadas',
+    active,
   });
 });
 
