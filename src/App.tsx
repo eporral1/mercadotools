@@ -208,14 +208,17 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Keep latest user in ref to avoid recreating fetchSellerProfile
+  // Keep latest user and session in ref to avoid recreating fetchSellerProfile
   const userRef = useRef<User | null>(null);
   userRef.current = user;
+
+  const sessionRef = useRef<Session | null>(null);
+  sessionRef.current = session;
 
   const isFetchingProfile = useRef(false);
   const lastFetchedKey = useRef<string | null>(null);
 
-  // Fetch safe seller profile for /admin (NO tokens, NO secrets) - Stable callback
+  // Fetch safe seller profile for /admin (authenticated with Bearer token)
   const fetchSellerProfile = useCallback(async (overrideEmail?: string, overrideId?: string) => {
     const emailParam = overrideEmail !== undefined ? overrideEmail : (userRef.current?.email || '');
     const idParam = overrideId !== undefined ? overrideId : (userRef.current?.id || '');
@@ -228,7 +231,11 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
       isFetchingProfile.current = true;
       setLoadingProfile(true);
       const query = `?userEmail=${encodeURIComponent(emailParam)}&userId=${encodeURIComponent(idParam)}`;
-      const res = await fetch(`/api/user/profile${query}`);
+      const headers: Record<string, string> = {};
+      if (sessionRef.current?.access_token) {
+        headers['Authorization'] = `Bearer ${sessionRef.current.access_token}`;
+      }
+      const res = await fetch(`/api/user/profile${query}`, { headers });
       if (res.ok) {
         const d = await res.json();
         setSellerProfile(d);
@@ -256,6 +263,57 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
   const supabaseInitialized = useRef(false);
   const autoLoginAttempted = useRef(false);
 
+  // Exchanges a short-lived opaque ticket for one-time auth data
+  const handleClaimTicket = useCallback(async (ticket: string, activeClient?: any) => {
+    const client = activeClient || supabaseClient;
+    if (!ticket) return;
+    try {
+      setAutoLoggingIn(true);
+      const res = await fetch('/api/auth/claim-ticket', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ticket }),
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      const ticketData = json.data;
+      if (!ticketData) return;
+
+      if (ticketData.tokenHash && client) {
+        const { data: verifyData, error: verifyErr } = await client.auth.verifyOtp({
+          token_hash: ticketData.tokenHash,
+          type: 'magiclink',
+        });
+        if (!verifyErr && verifyData?.user) {
+          setSession(verifyData.session);
+          setUser(verifyData.user);
+          setMustCreatePassword(false);
+          showToast('¡Bienvenido de vuelta! Sesión iniciada.', 'success');
+          fetchSellerProfile(verifyData.user.email, verifyData.user.id);
+        }
+      } else if (ticketData.email && ticketData.tempPassword && client) {
+        const { data: signInData, error: signInErr } = await client.auth.signInWithPassword({
+          email: ticketData.email,
+          password: ticketData.tempPassword,
+        });
+        if (!signInErr && signInData?.user) {
+          setSession(signInData.session);
+          setUser(signInData.user);
+          setMustCreatePassword(!ticketData.isExistingUser);
+          showToast('¡Cuenta de Mercado Libre conectada y usuario autenticado!', 'success');
+          fetchSellerProfile(signInData.user.email, signInData.user.id);
+        }
+      } else {
+        navigateTo('admin');
+        fetchSellerProfile(ticketData.email);
+      }
+    } catch (err) {
+      console.error('Error claiming auth ticket:', err);
+    } finally {
+      setAutoLoggingIn(false);
+    }
+  }, [supabaseClient, fetchSellerProfile]);
+
   // Fetch Supabase client config and initialize SDK ONCE
   const initSupabaseClient = useCallback(async () => {
     if (supabaseInitialized.current) return;
@@ -271,63 +329,14 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
           const client = createClient(conf.url, conf.key);
           setSupabaseClient(client);
 
-          // Check if redirected from /auth/callback with auto-login credentials
+          // Check if redirected from /auth/callback with single-use ticket
           const urlParams = new URLSearchParams(window.location.search);
-          const emailParam = urlParams.get('email');
-          const tempPassParam = urlParams.get('tempPassword');
-          const tokenHashParam = urlParams.get('tokenHash');
-          const isExistingParam = urlParams.get('isExisting') === '1';
+          const ticketParam = urlParams.get('ticket');
 
-          if (tokenHashParam && !autoLoginAttempted.current) {
+          if (ticketParam && !autoLoginAttempted.current) {
             autoLoginAttempted.current = true;
             window.history.replaceState({}, '', '/admin');
-            try {
-              setAutoLoggingIn(true);
-              const { data: verifyData, error: verifyErr } = await client.auth.verifyOtp({
-                token_hash: tokenHashParam,
-                type: 'magiclink',
-              });
-              if (!verifyErr && verifyData?.user) {
-                setSession(verifyData.session);
-                setUser(verifyData.user);
-                setMustCreatePassword(false);
-                showToast('¡Bienvenido de vuelta! Sesión iniciada.', 'success');
-                fetchSellerProfile(verifyData.user.email, verifyData.user.id);
-              } else if (verifyErr) {
-                console.warn('Verify OTP error:', verifyErr);
-              }
-            } catch (autoErr) {
-              console.error('Auto verify error:', autoErr);
-            } finally {
-              setAutoLoggingIn(false);
-            }
-          } else if (emailParam && tempPassParam && !autoLoginAttempted.current) {
-            autoLoginAttempted.current = true;
-            window.history.replaceState({}, '', '/admin');
-            try {
-              setAutoLoggingIn(true);
-              const { data: signInData, error: signInErr } = await client.auth.signInWithPassword({
-                email: emailParam,
-                password: tempPassParam,
-              });
-              if (!signInErr && signInData?.user) {
-                setSession(signInData.session);
-                setUser(signInData.user);
-                setMustCreatePassword(!isExistingParam);
-                showToast('¡Cuenta de Mercado Libre conectada y usuario autenticado!', 'success');
-                fetchSellerProfile(signInData.user.email, signInData.user.id);
-              } else if (signInErr) {
-                console.warn('Auto sign-in error:', signInErr);
-                if (signInErr.message?.toLowerCase().includes('invalid login credentials')) {
-                  setAuthEmail(emailParam);
-                  showToast('Tu cuenta ya existe. Ingresa con tu contraseña.', 'info');
-                }
-              }
-            } catch (autoErr) {
-              console.error('Auto login error:', autoErr);
-            } finally {
-              setAutoLoggingIn(false);
-            }
+            await handleClaimTicket(ticketParam, client);
           } else {
             // Check current active session
             const { data: sessionData } = await client.auth.getSession();
@@ -360,7 +369,8 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
     } finally {
       setAuthChecking(false);
     }
-  }, [fetchSellerProfile]);
+  }, [handleClaimTicket, fetchSellerProfile]);
+
 
   useEffect(() => {
     initSupabaseClient();
@@ -406,47 +416,16 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
   // Listen for callback message
   useEffect(() => {
     const handleMessage = async (e: MessageEvent) => {
+      // Point 5 fix: STRICT ORIGIN VALIDATION
+      if (e.origin !== window.location.origin) {
+        return;
+      }
+
       if (e.data?.type === 'MELI_AUTH_SUCCESS') {
         showToast('¡Autenticación con Mercado Libre completada!', 'success');
         loadData();
-        if (e.data.tokenHash && supabaseClient) {
-          try {
-            setAutoLoggingIn(true);
-            const { data: verifyData, error: verifyErr } = await supabaseClient.auth.verifyOtp({
-              token_hash: e.data.tokenHash,
-              type: 'magiclink',
-            });
-            if (!verifyErr && verifyData?.user) {
-              setSession(verifyData.session);
-              setUser(verifyData.user);
-              setMustCreatePassword(false);
-              navigateTo('admin');
-              fetchSellerProfile(verifyData.user.email, verifyData.user.id);
-            }
-          } catch (autoMsgErr) {
-            console.error('Error auto-logging in via postMessage tokenHash:', autoMsgErr);
-          } finally {
-            setAutoLoggingIn(false);
-          }
-        } else if (e.data.email && e.data.tempPassword && supabaseClient) {
-          try {
-            setAutoLoggingIn(true);
-            const { data: signInData, error: signInErr } = await supabaseClient.auth.signInWithPassword({
-              email: e.data.email,
-              password: e.data.tempPassword,
-            });
-            if (!signInErr && signInData?.user) {
-              setSession(signInData.session);
-              setUser(signInData.user);
-              setMustCreatePassword(!e.data.isExistingUser);
-              navigateTo('admin');
-              fetchSellerProfile(signInData.user.email, signInData.user.id);
-            }
-          } catch (autoMsgErr) {
-            console.error('Error auto-logging in via postMessage:', autoMsgErr);
-          } finally {
-            setAutoLoggingIn(false);
-          }
+        if (e.data.ticket) {
+          await handleClaimTicket(e.data.ticket);
         } else {
           navigateTo('admin');
           fetchSellerProfile();
@@ -457,7 +436,8 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
     };
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [loadData, fetchSellerProfile, supabaseClient]);
+  }, [loadData, fetchSellerProfile, handleClaimTicket]);
+
 
   // Save Mercado Libre & Supabase Credentials
   const handleSaveConfig = async (e: React.FormEvent) => {
@@ -589,9 +569,13 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
         if (data.user) {
           if (sellerProfile?.user?.userId) {
             try {
+              const linkHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+              if (data.session?.access_token || session?.access_token) {
+                linkHeaders['Authorization'] = `Bearer ${data.session?.access_token || session?.access_token}`;
+              }
               await fetch('/api/user/link', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: linkHeaders,
                 body: JSON.stringify({
                   meliUserId: sellerProfile.user.userId,
                   supabaseUserId: data.user.id,
@@ -615,9 +599,13 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
         if (data.user) {
           if (sellerProfile?.user?.userId) {
             try {
+              const linkHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+              if (data.session?.access_token || session?.access_token) {
+                linkHeaders['Authorization'] = `Bearer ${data.session?.access_token || session?.access_token}`;
+              }
               await fetch('/api/user/link', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: linkHeaders,
                 body: JSON.stringify({
                   meliUserId: sellerProfile.user.userId,
                   supabaseUserId: data.user.id,
@@ -630,6 +618,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
           }
           fetchSellerProfile(data.user.email, data.user.id);
         }
+
       } else if (authMode === 'magic') {
         const { error: err } = await supabaseClient.auth.signInWithOtp({
           email: authEmail.trim(),
@@ -713,9 +702,13 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
     }
     try {
       setSavingPhone(true);
+      const phoneHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (session?.access_token) {
+        phoneHeaders['Authorization'] = `Bearer ${session.access_token}`;
+      }
       const res = await fetch('/api/user/phone', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: phoneHeaders,
         body: JSON.stringify({
           meliUserId: sellerProfile?.user?.userId,
           userEmail: user?.email,
@@ -755,15 +748,20 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
     }
     try {
       setUpdatingActive(true);
+      const activeHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (session?.access_token) {
+        activeHeaders['Authorization'] = `Bearer ${session.access_token}`;
+      }
       const res = await fetch('/api/user/active', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: activeHeaders,
         body: JSON.stringify({
           meliUserId: sellerProfile?.user?.userId,
           userEmail: user?.email,
           active: newActiveState,
         }),
       });
+
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Error al cambiar el estado de notificaciones');
 

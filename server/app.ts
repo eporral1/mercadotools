@@ -2,7 +2,14 @@ import express, { Request, Response } from 'express';
 import dotenv from 'dotenv';
 import { apiRouter, getCanonicalRedirectUri } from './routes.js';
 import { exchangeCodeForTokens, buildAuthUrl } from './meli.js';
-import { getRawClientCredentials, registerOAuthState, consumeOAuthState, getDb, saveDb } from './db.js';
+import {
+  getRawClientCredentials,
+  registerOAuthState,
+  consumeOAuthState,
+  issueAuthTicket,
+  getDb,
+  saveDb,
+} from './db.js';
 import { provisionSupabaseUser } from './supabase.js';
 import { generateRandomToken } from './crypto.js';
 
@@ -31,6 +38,34 @@ app.use((req, _res, next) => {
 app.use('/api', apiRouter);
 
 /**
+ * Escapes unsafe characters for HTML interpolation to prevent Reflected XSS
+ */
+function escapeHtml(str: unknown): string {
+  if (str == null) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+/**
+ * Resolves safe exact window origin for postMessage target (never wildcard '*')
+ */
+function getTargetOrigin(req: Request): string {
+  if (process.env.APP_URL && process.env.APP_URL.trim() !== '') {
+    try {
+      const u = new URL(process.env.APP_URL);
+      return u.origin;
+    } catch {}
+  }
+  const protocol = req.headers['x-forwarded-proto'] || req.protocol || 'http';
+  const host = req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000';
+  return `${protocol}://${host}`;
+}
+
+/**
  * Direct OAuth initiation for Mercado Libre
  * Supports both /auth/mercadolibre and /api/auth/mercadolibre
  */
@@ -57,7 +92,7 @@ const authMeliHandler = (req: Request, res: Response) => {
     return res.redirect(authUrl);
   } catch (err: any) {
     console.error('Error in authMeliHandler:', err);
-    return res.status(500).send(`Error iniciando autenticación con Mercado Libre: ${err.message || 'Error desconocido'}`);
+    return res.status(500).send(`Error iniciando autenticación con Mercado Libre: ${escapeHtml(err.message || 'Error desconocido')}`);
   }
 };
 
@@ -74,11 +109,13 @@ app.get([
  */
 const authCallbackHandler = async (req: Request, res: Response) => {
   const { code, state, error, error_description } = req.query;
+  const targetOrigin = getTargetOrigin(req);
 
   if (error) {
     console.error('Mercado Libre OAuth returned error:', error, error_description);
-    const errMsg = String(error_description || error || 'Error en autorización de Mercado Libre');
-    return res.send(`
+    const rawErrMsg = String(error_description || error || 'Error en autorización de Mercado Libre');
+    const safeErrMsg = escapeHtml(rawErrMsg);
+    return res.status(400).send(`
       <!DOCTYPE html>
       <html>
         <head>
@@ -95,10 +132,10 @@ const authCallbackHandler = async (req: Request, res: Response) => {
         <body>
           <div class="card">
             <h2>❌ Error de Autorización</h2>
-            <p>${errMsg}</p>
+            <p>${safeErrMsg}</p>
             <script>
               if (window.opener) {
-                window.opener.postMessage({ type: 'MELI_AUTH_ERROR', error: ${JSON.stringify(errMsg)} }, '*');
+                window.opener.postMessage({ type: 'MELI_AUTH_ERROR', error: ${JSON.stringify(rawErrMsg)} }, ${JSON.stringify(targetOrigin)});
                 setTimeout(() => window.close(), 3000);
               }
             </script>
@@ -109,8 +146,41 @@ const authCallbackHandler = async (req: Request, res: Response) => {
     `);
   }
 
-  if (!code) {
-    return res.send(`
+  // 1. Strict state parameter validation (Anti-CSRF & flow integrity)
+  if (!state || typeof state !== 'string') {
+    console.warn('OAuth callback rejected: missing state parameter');
+    const rawMsg = 'Parámetro state ausente en la llamada de retorno. Por seguridad, la solicitud fue rechazada.';
+    return res.status(400).send(`
+      <!DOCTYPE html>
+      <html>
+        <body style="font-family: sans-serif; text-align: center; padding: 40px; background: #fff5f5;">
+          <h2>❌ Solicitud Rechazada</h2>
+          <p>${escapeHtml(rawMsg)}</p>
+          <button onclick="window.close()">Cerrar</button>
+        </body>
+      </html>
+    `);
+  }
+
+  const stateRecord = consumeOAuthState(state);
+  if (!stateRecord) {
+    console.warn('OAuth callback rejected: invalid or expired state parameter');
+    const rawMsg = 'El parámetro state de seguridad no es válido o ha expirado. Por favor, inicia la vinculación nuevamente.';
+    return res.status(403).send(`
+      <!DOCTYPE html>
+      <html>
+        <body style="font-family: sans-serif; text-align: center; padding: 40px; background: #fff5f5;">
+          <h2>❌ Estado de Seguridad Inválido</h2>
+          <p>${escapeHtml(rawMsg)}</p>
+          <button onclick="window.close()">Cerrar</button>
+        </body>
+      </html>
+    `);
+  }
+
+  // 2. Validate authorization code
+  if (!code || typeof code !== 'string') {
+    return res.status(400).send(`
       <!DOCTYPE html>
       <html>
         <body style="font-family: sans-serif; text-align: center; padding: 40px;">
@@ -118,7 +188,7 @@ const authCallbackHandler = async (req: Request, res: Response) => {
           <p>No se recibió el parámetro <code>code</code> en la URL de callback.</p>
           <script>
             if (window.opener) {
-              window.opener.postMessage({ type: 'MELI_AUTH_ERROR', error: 'No se recibió code en la URL' }, '*');
+              window.opener.postMessage({ type: 'MELI_AUTH_ERROR', error: 'No se recibió code en la URL' }, ${JSON.stringify(targetOrigin)});
             }
           </script>
         </body>
@@ -128,17 +198,17 @@ const authCallbackHandler = async (req: Request, res: Response) => {
 
   try {
     const redirectUri = getCanonicalRedirectUri(req);
-    const stateRecord = state ? consumeOAuthState(String(state)) : null;
     const exchangeResult = await exchangeCodeForTokens({
       code: code as string,
       redirectUri,
-      supabaseUserEmail: stateRecord?.supabaseUserEmail,
-      supabaseUserId: stateRecord?.supabaseUserId,
+      supabaseUserEmail: stateRecord.supabaseUserEmail,
+      supabaseUserId: stateRecord.supabaseUserId,
     });
 
     if (!exchangeResult.success) {
       const errorDetail = exchangeResult.error || 'Error al intercambiar código';
-      return res.send(`
+      const safeDetail = escapeHtml(errorDetail);
+      return res.status(400).send(`
         <!DOCTYPE html>
         <html>
           <head>
@@ -155,10 +225,10 @@ const authCallbackHandler = async (req: Request, res: Response) => {
             <div class="card">
               <h2>❌ Fallo al Canjear Tokens</h2>
               <p>Mercado Libre rechazó la solicitud de canje con el servidor:</p>
-              <pre>${errorDetail}</pre>
+              <pre>${safeDetail}</pre>
               <script>
                 if (window.opener) {
-                  window.opener.postMessage({ type: 'MELI_AUTH_ERROR', error: ${JSON.stringify(errorDetail)} }, '*');
+                  window.opener.postMessage({ type: 'MELI_AUTH_ERROR', error: ${JSON.stringify(errorDetail)} }, ${JSON.stringify(targetOrigin)});
                 }
               </script>
               <p style="font-size: 12px; color: #718096; margin-top: 15px;">Verifica que el Client Secret y la Redirect URI coincidan exactamente con tu aplicación en developers.mercadolibre.com</p>
@@ -201,13 +271,18 @@ const authCallbackHandler = async (req: Request, res: Response) => {
       console.warn('Could not auto-provision Supabase user:', provErr);
     }
 
-    // If user already exists: DO NOT reset password, use tokenHash for seamless login
-    let adminRedirectUrl = '/admin';
-    if (isExistingUser && autoTokenHash) {
-      adminRedirectUrl = `/admin?authMeli=1&tokenHash=${encodeURIComponent(autoTokenHash)}&email=${encodeURIComponent(autoEmail)}&userId=${encodeURIComponent(String(meliUserId))}&isExisting=1`;
-    } else if (!isExistingUser && autoTempPassword) {
-      adminRedirectUrl = `/admin?authMeli=1&email=${encodeURIComponent(autoEmail)}&tempPassword=${encodeURIComponent(autoTempPassword)}&needsPassword=1&userId=${encodeURIComponent(String(meliUserId))}`;
-    }
+    // Issue a short-lived, single-use ticket to prevent leaking credentials in URL or postMessage
+    const ticket = issueAuthTicket({
+      userId: userRecord.userId,
+      nickname: userRecord.nickname,
+      email: autoEmail,
+      tokenHash: autoTokenHash,
+      tempPassword: isExistingUser ? '' : autoTempPassword,
+      isExistingUser,
+    });
+
+    // The redirect URL contains ONLY the opaque single-use ticket (no passwords, no hashes)
+    const adminRedirectUrl = `/admin?authMeli=1&ticket=${encodeURIComponent(ticket)}`;
 
     return res.send(`
       <!DOCTYPE html>
@@ -222,15 +297,10 @@ const authCallbackHandler = async (req: Request, res: Response) => {
               try {
                 window.opener.postMessage({
                   type: 'MELI_AUTH_SUCCESS',
+                  ticket: ${JSON.stringify(ticket)},
                   userId: ${JSON.stringify(userRecord.userId)},
                   nickname: ${JSON.stringify(userRecord.nickname)},
-                  id: ${JSON.stringify(userRecord.id)},
-                  email: ${JSON.stringify(autoEmail)},
-                  tokenHash: ${JSON.stringify(autoTokenHash)},
-                  tempPassword: ${JSON.stringify(isExistingUser ? '' : autoTempPassword)},
-                  needsPassword: ${JSON.stringify(!isExistingUser)},
-                  isExistingUser: ${JSON.stringify(isExistingUser)}
-                }, '*');
+                }, ${JSON.stringify(targetOrigin)});
               } catch (e) {}
             }
             window.location.href = ${JSON.stringify(adminRedirectUrl)};
@@ -240,7 +310,7 @@ const authCallbackHandler = async (req: Request, res: Response) => {
     `);
   } catch (err: any) {
     console.error('Unhandled callback error:', err);
-    return res.status(500).send(`Error interno en callback: ${err.message}`);
+    return res.status(500).send(`Error interno en callback: ${escapeHtml(err.message)}`);
   }
 };
 

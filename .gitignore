@@ -6,3 +6,11 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Sensitive data stores & encryption keys
+.data/
+.data/*
+.master_key
+*.backup.json
+*.db
+meli_secure_tokens.db

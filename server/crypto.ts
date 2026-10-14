@@ -3,19 +3,16 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 
-// Determine safe data directory (uses /tmp on serverless/read-only systems like Vercel)
+// Determine safe data directory (uses os.tmpdir to never write secrets into git project directory)
 function getSafeDataDir(): string {
-  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
-    return path.join(os.tmpdir(), '.data');
-  }
+  const tmpDataDir = path.join(os.tmpdir(), '.mercadotools_data');
   try {
-    const localDir = path.resolve(process.cwd(), '.data');
-    if (!fs.existsSync(localDir)) {
-      fs.mkdirSync(localDir, { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(tmpDataDir)) {
+      fs.mkdirSync(tmpDataDir, { recursive: true, mode: 0o700 });
     }
-    return localDir;
+    return tmpDataDir;
   } catch {
-    return path.join(os.tmpdir(), '.data');
+    return os.tmpdir();
   }
 }
 
@@ -154,4 +151,27 @@ export function maskToken(token: unknown): string {
   const prefix = token.slice(0, 10);
   const suffix = token.slice(-5);
   return `${prefix}••••••••${suffix}`;
+}
+
+/**
+ * Encrypts a string to a self-contained string format: enc:gcm:iv:tag:data
+ */
+export function encryptToString(plaintext: unknown): string {
+  if (plaintext == null || plaintext === '') return '';
+  const payload = encryptData(plaintext);
+  return `enc:gcm:${payload.iv}:${payload.tag}:${payload.data}`;
+}
+
+/**
+ * Decrypts a string created by encryptToString. If not encrypted, returns as is.
+ */
+export function decryptFromString(ciphertext: string | null | undefined): string {
+  if (!ciphertext || typeof ciphertext !== 'string') return '';
+  if (!ciphertext.startsWith('enc:gcm:')) {
+    return ciphertext;
+  }
+  const parts = ciphertext.split(':');
+  if (parts.length !== 5) return ciphertext;
+  const [, , iv, tag, data] = parts;
+  return decryptData({ iv, tag, data, algorithm: ALGORITHM });
 }

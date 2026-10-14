@@ -67,17 +67,14 @@ interface DatabaseSchema {
 }
 
 function getSafeDataDir(): string {
-  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
-    return path.join(os.tmpdir(), '.data');
-  }
+  const tmpDataDir = path.join(os.tmpdir(), '.mercadotools_data');
   try {
-    const localDir = path.resolve(process.cwd(), '.data');
-    if (!fs.existsSync(localDir)) {
-      fs.mkdirSync(localDir, { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(tmpDataDir)) {
+      fs.mkdirSync(tmpDataDir, { recursive: true, mode: 0o700 });
     }
-    return localDir;
+    return tmpDataDir;
   } catch {
-    return path.join(os.tmpdir(), '.data');
+    return os.tmpdir();
   }
 }
 
@@ -100,54 +97,6 @@ function getDefaultDb(): DatabaseSchema {
     tokens: [],
     states: [],
   };
-
-  // Seed with an initial realistic Mercado Libre account for immediate demonstration
-  const now = Date.now();
-  const seedExpiresIn = 18450; // ~5.1 hours remaining
-  const seedUserId = 64861747; // From user's PHP example snippet!
-  const seedAccessToken = "APP_USR-5128436124713030-081817-DEMO_SELLER_MLA";
-  const seedRefreshToken = "TG-68a3a09af1c559000174ce51-64861747";
-
-  const encAccess = encryptData(seedAccessToken);
-  const encRefresh = encryptData(seedRefreshToken);
-
-  defaultDb.tokens.push({
-    id: `meli_${seedUserId}_demo`,
-    userId: seedUserId,
-    nickname: 'TIENDA_EJEMPLO_MLA',
-    email: 'vendedor.demo@mercadolibre.com',
-    siteId: 'MLA',
-    country: 'ar',
-    tokenType: 'Bearer',
-    expiresIn: 21600,
-    expiresAt: now + seedExpiresIn * 1000,
-    scope: 'offline_access read urn:global:admin:users:/read-only urn:global:admin:users:/read-write write',
-    encryptedAccessToken: encAccess,
-    encryptedRefreshToken: encRefresh,
-    createdAt: now - (21600 - seedExpiresIn) * 1000,
-    updatedAt: now,
-    lastRefreshedAt: undefined,
-    status: 'active',
-    active: true,
-    refreshCount: 0,
-    auditLogs: [
-      {
-        timestamp: now - (21600 - seedExpiresIn) * 1000,
-        action: 'INITIAL_AUTH',
-        details: 'Autorización inicial completada con éxito. Tokens cifrados con AES-256-GCM y guardados en SQLite/JSON.',
-      },
-    ],
-    rawMetadata: {
-      isDemo: true,
-      sellerReputation: {
-        level_id: '5_GREEN',
-        power_seller_status: 'platinum',
-        transactions: { completed: 3450, canceled: 18, ratings: { positive: 0.99 } },
-      },
-      status: { site_status: 'active' },
-      userType: 'platinum_seller',
-    },
-  });
 
   return defaultDb;
 }
@@ -530,30 +479,99 @@ export function getRawClientCredentials(): {
   };
 }
 
+export interface SupabaseCredentials {
+  url: string;
+  anonKey: string;      // Safe public key for browser
+  serviceKey: string;   // Secret service_role key strictly for backend
+  key: string;          // Effective key for backend (prefers serviceKey, falls back to anonKey)
+  isConfigured: boolean;
+}
+
 /**
- * Get Supabase credentials
+ * Get Supabase credentials separating public anon key and private service_role key
  */
-export function getRawSupabaseCredentials(): { url: string; key: string; isConfigured: boolean } {
+export function getRawSupabaseCredentials(): SupabaseCredentials {
   const db = getDb();
-  let key = '';
+  let dbKey = '';
   if (db.settings.encryptedSupabaseKey) {
     try {
-      key = decryptData(db.settings.encryptedSupabaseKey);
+      dbKey = decryptData(db.settings.encryptedSupabaseKey);
     } catch {
-      key = '';
+      dbKey = '';
     }
   }
 
   const url = process.env.SUPABASE_URL || db.settings.supabaseUrl || '';
-  const finalKey =
-    key || process.env.SUPABASE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+  const serviceKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SECRET_KEY ||
+    '';
+  const anonKey =
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_PUBLIC_KEY ||
+    (!serviceKey ? dbKey : '') ||
+    process.env.SUPABASE_KEY ||
+    '';
+  const effectiveBackendKey = serviceKey || dbKey || anonKey || '';
 
   return {
     url,
-    key: finalKey,
-    isConfigured: Boolean(url && finalKey),
+    anonKey,
+    serviceKey,
+    key: effectiveBackendKey,
+    isConfigured: Boolean(url && (effectiveBackendKey || anonKey)),
   };
 }
+
+export interface OneTimeAuthTicket {
+  ticket: string;
+  userId: string | number;
+  nickname: string;
+  email: string;
+  tokenHash?: string;
+  tempPassword?: string;
+  isExistingUser: boolean;
+  createdAt: number;
+}
+
+const oneTimeTickets = new Map<string, OneTimeAuthTicket>();
+
+/**
+ * Issues a single-use opaque ticket valid for 60 seconds (prevents leaking credentials in URLs or postMessage)
+ */
+export function issueAuthTicket(payload: Omit<OneTimeAuthTicket, 'ticket' | 'createdAt'>): string {
+  const now = Date.now();
+  // Prune expired tickets
+  for (const [key, t] of oneTimeTickets.entries()) {
+    if (now - t.createdAt > 60000) {
+      oneTimeTickets.delete(key);
+    }
+  }
+  // Generate a random ticket string
+  const ticket = Math.random().toString(36).substring(2) + Date.now().toString(36) + Math.random().toString(36).substring(2);
+  oneTimeTickets.set(ticket, {
+    ...payload,
+    ticket,
+    createdAt: now,
+  });
+  return ticket;
+}
+
+/**
+ * Claims and consumes an auth ticket once. Returns null if invalid or expired.
+ */
+export function claimAuthTicket(ticket: string): OneTimeAuthTicket | null {
+  if (!ticket || typeof ticket !== 'string') return null;
+  const found = oneTimeTickets.get(ticket);
+  if (!found) return null;
+  oneTimeTickets.delete(ticket); // single use only!
+  if (Date.now() - found.createdAt > 60000) {
+    return null;
+  }
+  return found;
+}
+
 
 /**
  * Update App Settings

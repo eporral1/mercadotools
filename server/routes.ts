@@ -10,12 +10,14 @@ import {
   consumeOAuthState,
   getRawClientCredentials,
   getRawSupabaseCredentials,
+  claimAuthTicket,
   getDb,
   saveDb,
 } from './db.js';
 import {
   deleteSupabaseUser,
   deleteMeliTokensFromSupabase,
+  getDecryptedTokenFromSupabase,
 } from './supabase.js';
 import {
   MELI_COUNTRIES,
@@ -28,7 +30,7 @@ import {
   updateSellerProduct,
   answerQuestion,
 } from './meli.js';
-import { generateRandomToken, decryptData } from './crypto.js';
+import { generateRandomToken, decryptData, decryptFromString } from './crypto.js';
 import { generatePhpCode } from './phpTemplate.js';
 
 export const apiRouter = Router();
@@ -79,16 +81,31 @@ async function getAuthenticatedUser(req: Request) {
 
 /**
  * Verifies if request has a valid Supabase bearer token with role: 'admin'
+ * Strictly relies on server-controlled app_metadata or server env whitelist.
+ * NEVER trusts client-writable user_metadata.
  */
 async function isCallerAdmin(req: Request): Promise<boolean> {
   const user = await getAuthenticatedUser(req);
   if (!user) return false;
 
-  return Boolean(
-    (user.app_metadata && (user.app_metadata.role === 'admin' || user.app_metadata.is_admin === true)) ||
-    (user.user_metadata && (user.user_metadata.role === 'admin' || user.user_metadata.is_admin === true))
-  );
+  // 1. Check server-controlled app_metadata ONLY
+  if (user.app_metadata && (user.app_metadata.role === 'admin' || user.app_metadata.is_admin === true)) {
+    return true;
+  }
+
+  // 2. Check server-side admin email whitelist in environment variables
+  const adminWhitelist = process.env.ADMIN_EMAILS || process.env.ADMIN_EMAIL || '';
+  if (adminWhitelist && user.email) {
+    const list = adminWhitelist.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
+    if (list.includes(user.email.toLowerCase())) {
+      return true;
+    }
+  }
+
+  // user_metadata is intentionally IGNORED to prevent client-side privilege escalation
+  return false;
 }
+
 
 /**
  * Root API endpoint
@@ -186,13 +203,21 @@ apiRouter.post('/config', async (req: Request, res: Response) => {
  * Can be filtered by Supabase userEmail or userId
  */
 apiRouter.get('/user/profile', async (req: Request, res: Response) => {
-  const userEmail = (req.query.userEmail as string || req.query.email as string || '').toLowerCase().trim();
-  const userId = (req.query.userId as string || '').trim();
-
-  // If no email or userId is specified, do not leak any profile
-  if (!userEmail && !userId) {
-    return res.json({ connected: false, user: null });
+  const authUser = await getAuthenticatedUser(req);
+  if (!authUser) {
+    return res.status(401).json({ error: 'No autorizado: se requiere sesión activa' });
   }
+
+  const isAdmin = await isCallerAdmin(req);
+  const reqEmail = (req.query.userEmail as string || req.query.email as string || '').toLowerCase().trim();
+  const reqUserId = (req.query.userId as string || '').trim();
+
+  // Non-admins can strictly only query their own profile
+  const verifiedUserId = authUser.id;
+  const verifiedUserEmail = (authUser.email || '').toLowerCase().trim();
+
+  const userEmail = (!isAdmin || !reqEmail) ? verifiedUserEmail : reqEmail;
+  const userId = (!isAdmin || !reqUserId) ? verifiedUserId : reqUserId;
 
   let matched = null;
   const tokens = getAllTokens(false);
@@ -202,7 +227,8 @@ apiRouter.get('/user/profile', async (req: Request, res: Response) => {
         (t.supabaseUserEmail && t.supabaseUserEmail.toLowerCase() === userEmail) ||
         (t.email && t.email.toLowerCase() === userEmail)
       );
-    } else if (userId) {
+    }
+    if (!matched && userId) {
       matched = tokens.find((t) => String(t.supabaseUserId) === String(userId) || String(t.userId) === String(userId));
     }
   }
@@ -309,26 +335,47 @@ apiRouter.get('/user/profile', async (req: Request, res: Response) => {
  * Save / Update WhatsApp phone number for notifications in meli_token / meli_tokens
  */
 apiRouter.post('/user/phone', async (req: Request, res: Response) => {
+  const authUser = await getAuthenticatedUser(req);
+  if (!authUser) {
+    return res.status(401).json({ error: 'No autorizado: inicia sesión para configurar tu teléfono' });
+  }
+
+  const isAdmin = await isCallerAdmin(req);
   const { meliUserId, userEmail, telefono } = req.body;
   if (!telefono || typeof telefono !== 'string' || telefono.trim().length < 6) {
     return res.status(400).json({ error: 'Por favor ingresa un número de teléfono válido con código de país (ej: +54 9 11 1234-5678)' });
   }
 
+  const verifiedEmail = (authUser.email || '').toLowerCase().trim();
+  if (!isAdmin && userEmail && String(userEmail).toLowerCase().trim() !== verifiedEmail) {
+    return res.status(403).json({ error: 'No tienes autorización para modificar los datos de otra cuenta' });
+  }
+
   const cleanPhone = telefono.trim();
+  const targetEmail = !isAdmin ? verifiedEmail : (userEmail ? String(userEmail).toLowerCase().trim() : verifiedEmail);
+
   const db = getDb();
   let tokenRecord = null;
   if (meliUserId) {
     tokenRecord = db.tokens.find((t) => String(t.userId) === String(meliUserId));
   }
-  if (!tokenRecord && userEmail) {
-    const cleanEmail = String(userEmail).toLowerCase().trim();
+  if (!tokenRecord && targetEmail) {
     tokenRecord = db.tokens.find((t) => 
-      (t.email && t.email.toLowerCase() === cleanEmail) ||
-      (t.supabaseUserEmail && t.supabaseUserEmail.toLowerCase() === cleanEmail)
+      (t.email && t.email.toLowerCase() === targetEmail) ||
+      (t.supabaseUserEmail && t.supabaseUserEmail.toLowerCase() === targetEmail)
     );
   }
 
   if (tokenRecord) {
+    // Non-admins can only modify their own token record
+    if (!isAdmin) {
+      const isOwner = (tokenRecord.supabaseUserId && tokenRecord.supabaseUserId === authUser.id) ||
+                      (tokenRecord.supabaseUserEmail && tokenRecord.supabaseUserEmail.toLowerCase() === verifiedEmail) ||
+                      (tokenRecord.email && tokenRecord.email.toLowerCase() === verifiedEmail);
+      if (!isOwner) {
+        return res.status(403).json({ error: 'No tienes autorización para modificar este registro' });
+      }
+    }
     tokenRecord.telefono = cleanPhone;
     if (tokenRecord.active === undefined) {
       tokenRecord.active = true;
@@ -353,8 +400,8 @@ apiRouter.post('/user/phone', async (req: Request, res: Response) => {
           });
           if (meliUserId) {
             q = q.eq('user_id', meliUserId);
-          } else if (userEmail) {
-            q = q.eq('email', userEmail);
+          } else if (targetEmail) {
+            q = q.eq('email', targetEmail);
           }
           await q;
         } catch {}
@@ -377,25 +424,45 @@ apiRouter.post('/user/phone', async (req: Request, res: Response) => {
  * Toggle notifications (active/inactive) in meli_token / meli_tokens
  */
 apiRouter.post('/user/active', async (req: Request, res: Response) => {
+  const authUser = await getAuthenticatedUser(req);
+  if (!authUser) {
+    return res.status(401).json({ error: 'No autorizado: inicia sesión para cambiar el estado de notificaciones' });
+  }
+
+  const isAdmin = await isCallerAdmin(req);
   const { meliUserId, userEmail, active } = req.body;
   if (typeof active !== 'boolean') {
     return res.status(400).json({ error: 'El parámetro active debe ser true o false' });
   }
+
+  const verifiedEmail = (authUser.email || '').toLowerCase().trim();
+  if (!isAdmin && userEmail && String(userEmail).toLowerCase().trim() !== verifiedEmail) {
+    return res.status(403).json({ error: 'No tienes autorización para modificar otra cuenta' });
+  }
+
+  const targetEmail = !isAdmin ? verifiedEmail : (userEmail ? String(userEmail).toLowerCase().trim() : verifiedEmail);
 
   const db = getDb();
   let tokenRecord = null;
   if (meliUserId) {
     tokenRecord = db.tokens.find((t) => String(t.userId) === String(meliUserId));
   }
-  if (!tokenRecord && userEmail) {
-    const cleanEmail = String(userEmail).toLowerCase().trim();
+  if (!tokenRecord && targetEmail) {
     tokenRecord = db.tokens.find((t) => 
-      (t.email && t.email.toLowerCase() === cleanEmail) ||
-      (t.supabaseUserEmail && t.supabaseUserEmail.toLowerCase() === cleanEmail)
+      (t.email && t.email.toLowerCase() === targetEmail) ||
+      (t.supabaseUserEmail && t.supabaseUserEmail.toLowerCase() === targetEmail)
     );
   }
 
   if (tokenRecord) {
+    if (!isAdmin) {
+      const isOwner = (tokenRecord.supabaseUserId && tokenRecord.supabaseUserId === authUser.id) ||
+                      (tokenRecord.supabaseUserEmail && tokenRecord.supabaseUserEmail.toLowerCase() === verifiedEmail) ||
+                      (tokenRecord.email && tokenRecord.email.toLowerCase() === verifiedEmail);
+      if (!isOwner) {
+        return res.status(403).json({ error: 'No tienes autorización para modificar este registro' });
+      }
+    }
     tokenRecord.active = active;
     tokenRecord.updatedAt = Date.now();
     saveDb(db);
@@ -416,8 +483,8 @@ apiRouter.post('/user/active', async (req: Request, res: Response) => {
           });
           if (meliUserId) {
             q = q.eq('user_id', meliUserId);
-          } else if (userEmail) {
-            q = q.eq('email', userEmail);
+          } else if (targetEmail) {
+            q = q.eq('email', targetEmail);
           }
           await q;
         } catch {}
@@ -439,73 +506,93 @@ apiRouter.post('/user/active', async (req: Request, res: Response) => {
  * Link an authenticated Mercado Libre store to a Supabase user
  */
 apiRouter.post('/user/link', async (req: Request, res: Response) => {
-  const { meliUserId, supabaseUserId, supabaseUserEmail } = req.body;
-  if (!supabaseUserId || !supabaseUserEmail) {
-    return res.status(400).json({ error: 'Faltan parámetros de usuario de Supabase' });
+  const authUser = await getAuthenticatedUser(req);
+  if (!authUser) {
+    return res.status(401).json({ error: 'No autorizado: inicia sesión para vincular tu tienda' });
   }
+
+  const isAdmin = await isCallerAdmin(req);
+  const { meliUserId, supabaseUserId, supabaseUserEmail } = req.body;
+
+  if (!isAdmin) {
+    if (supabaseUserId && supabaseUserId !== authUser.id) {
+      return res.status(403).json({ error: 'Identificador de usuario inválido' });
+    }
+    if (supabaseUserEmail && supabaseUserEmail.toLowerCase() !== authUser.email?.toLowerCase()) {
+      return res.status(403).json({ error: 'Correo de usuario inválido' });
+    }
+  }
+
+  const targetUserId = !isAdmin ? authUser.id : (supabaseUserId || authUser.id);
+  const targetEmail = !isAdmin ? (authUser.email || '') : (supabaseUserEmail || authUser.email || '');
 
   const db = getDb();
-  let tokenRecord = null;
-  if (meliUserId) {
-    tokenRecord = db.tokens.find((t) => String(t.userId) === String(meliUserId));
-  }
-  // Fallback to latest token if not explicitly given
-  if (!tokenRecord && db.tokens.length > 0) {
-    tokenRecord = db.tokens[0];
+  if (!meliUserId) {
+    return res.status(400).json({ error: 'Falta meliUserId para vincular la tienda' });
   }
 
-  if (tokenRecord) {
-    tokenRecord.supabaseUserId = supabaseUserId;
-    tokenRecord.supabaseUserEmail = supabaseUserEmail;
-    tokenRecord.updatedAt = Date.now();
-    saveDb(db);
+  const tokenRecord = db.tokens.find((t) => String(t.userId) === String(meliUserId));
+  // Removed insecure fallback to db.tokens[0]
+  if (!tokenRecord) {
+    return res.status(404).json({ error: 'No se encontró la cuenta de Mercado Libre especificada' });
+  }
 
-    // Also update Supabase table meli_tokens
-    const { url, key, isConfigured } = getRawSupabaseCredentials();
-    if (isConfigured) {
-      try {
-        const { createClient } = await import('@supabase/supabase-js');
-        const supabase = createClient(url, key);
-        await supabase
-          .from('meli_tokens')
-          .update({
-            email: supabaseUserEmail,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('user_id', tokenRecord.userId);
-      } catch (sbErr) {
-        console.warn('Error updating Supabase link:', sbErr);
-      }
+  tokenRecord.supabaseUserId = targetUserId;
+  tokenRecord.supabaseUserEmail = targetEmail;
+  tokenRecord.updatedAt = Date.now();
+  saveDb(db);
+
+  // Also update Supabase table meli_tokens
+  const { url, key, isConfigured } = getRawSupabaseCredentials();
+  if (isConfigured) {
+    try {
+      const { createClient } = await import('@supabase/supabase-js');
+      const supabase = createClient(url, key);
+      await supabase
+        .from('meli_tokens')
+        .update({
+          email: targetEmail,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('user_id', tokenRecord.userId);
+    } catch (sbErr) {
+      console.warn('Error updating Supabase link:', sbErr);
     }
-
-    return res.json({ success: true, message: 'Cuenta vinculada exitosamente con Supabase', tokenRecord });
   }
 
-  res.status(404).json({ error: 'No se encontró registro de Mercado Libre para vincular' });
+  return res.json({ success: true, message: 'Cuenta vinculada exitosamente con Supabase', tokenRecord });
 });
 
 /**
  * Disconnect seller store and delete user account permanently
+ * Requires valid authenticated session and verifies ownership or admin role.
  */
 apiRouter.post('/user/disconnect-and-delete', async (req: Request, res: Response) => {
+  const authUser = await getAuthenticatedUser(req);
+  if (!authUser) {
+    return res.status(401).json({ error: 'No autorizado: se requiere sesión activa válida para esta operación' });
+  }
+
+  const isAdmin = await isCallerAdmin(req);
   const { meliUserId, supabaseUserId, userEmail } = req.body;
 
-  try {
-    const authUser = await getAuthenticatedUser(req);
-    if (authUser) {
-      const isAdmin = Boolean(
-        (authUser.app_metadata && (authUser.app_metadata.role === 'admin' || authUser.app_metadata.is_admin === true)) ||
-        (authUser.user_metadata && (authUser.user_metadata.role === 'admin' || authUser.user_metadata.is_admin === true))
-      );
-      if (!isAdmin) {
-        const isSelf = (supabaseUserId && authUser.id === supabaseUserId) ||
-                       (userEmail && authUser.email?.toLowerCase() === String(userEmail).toLowerCase().trim());
-        if (!isSelf) {
-          return res.status(403).json({ error: 'No tienes autorización para eliminar esta cuenta' });
-        }
-      }
-    }
+  const verifiedUserId = authUser.id;
+  const verifiedUserEmail = (authUser.email || '').toLowerCase().trim();
 
+  // If not admin, the user can ONLY delete their own verified account
+  if (!isAdmin) {
+    if (supabaseUserId && supabaseUserId !== verifiedUserId) {
+      return res.status(403).json({ error: 'No tienes autorización para eliminar esta cuenta' });
+    }
+    if (userEmail && String(userEmail).toLowerCase().trim() !== verifiedUserEmail) {
+      return res.status(403).json({ error: 'No tienes autorización para eliminar esta cuenta' });
+    }
+  }
+
+  const targetSupabaseUserId = !isAdmin ? verifiedUserId : (supabaseUserId || verifiedUserId);
+  const targetUserEmail = !isAdmin ? verifiedUserEmail : (userEmail ? String(userEmail).toLowerCase().trim() : verifiedUserEmail);
+
+  try {
     const db = getDb();
     const creds = getRawClientCredentials();
 
@@ -514,15 +601,14 @@ apiRouter.post('/user/disconnect-and-delete', async (req: Request, res: Response
     if (meliUserId) {
       tokenRecord = db.tokens.find((t) => String(t.userId) === String(meliUserId));
     }
-    if (!tokenRecord && userEmail) {
-      const cleanEmail = String(userEmail).trim().toLowerCase();
+    if (!tokenRecord && targetUserEmail) {
       tokenRecord = db.tokens.find((t) => 
-        (t.email && t.email.toLowerCase() === cleanEmail) ||
-        (t.supabaseUserEmail && t.supabaseUserEmail.toLowerCase() === cleanEmail)
+        (t.email && t.email.toLowerCase() === targetUserEmail) ||
+        (t.supabaseUserEmail && t.supabaseUserEmail.toLowerCase() === targetUserEmail)
       );
     }
-    if (!tokenRecord && supabaseUserId) {
-      tokenRecord = db.tokens.find((t) => t.supabaseUserId === supabaseUserId);
+    if (!tokenRecord && targetSupabaseUserId) {
+      tokenRecord = db.tokens.find((t) => t.supabaseUserId === targetSupabaseUserId);
     }
 
     let accessToken: string | null = null;
@@ -532,29 +618,12 @@ apiRouter.post('/user/disconnect-and-delete', async (req: Request, res: Response
       accessToken = decryptData(tokenRecord.encryptedAccessToken);
     }
 
-    // Fallback: Check Supabase meli_tokens table if accessToken is not in local db
+    // Fallback: Check Supabase meli_tokens table with decryption
     if (!accessToken && targetMeliUserId) {
-      const { url, key, isConfigured } = getRawSupabaseCredentials();
-      if (isConfigured) {
-        try {
-          const { createClient } = await import('@supabase/supabase-js');
-          const supabase = createClient(url, key);
-          const { data } = await supabase
-            .from('meli_tokens')
-            .select('access_token, user_id')
-            .eq('user_id', targetMeliUserId)
-            .maybeSingle();
-          if (data?.access_token) {
-            accessToken = data.access_token;
-          }
-        } catch (sbErr) {
-          console.warn('[Mercado Libre] Could not query meli_tokens for access token:', sbErr);
-        }
-      }
+      accessToken = await getDecryptedTokenFromSupabase(targetMeliUserId);
     }
 
     // 1. Revoke authorization / permissions in Mercado Libre API
-    // DELETE https://api.mercadolibre.com/users/{USER_ID}/applications/{APP_ID}
     if (accessToken && targetMeliUserId && creds.clientId) {
       try {
         console.log(`[Mercado Libre] Revocando permisos en Mercado Libre para usuario ${targetMeliUserId} en aplicación ${creds.clientId}...`);
@@ -574,18 +643,17 @@ apiRouter.post('/user/disconnect-and-delete', async (req: Request, res: Response
     }
 
     // 2. Remove tokens from database store
-    if (meliUserId) {
-      db.tokens = db.tokens.filter((t) => String(t.userId) !== String(meliUserId));
+    if (targetMeliUserId) {
+      db.tokens = db.tokens.filter((t) => String(t.userId) !== String(targetMeliUserId));
     }
-    if (userEmail) {
-      const cleanEmail = String(userEmail).trim().toLowerCase();
+    if (targetUserEmail) {
       db.tokens = db.tokens.filter((t) => 
-        (!t.email || t.email.toLowerCase() !== cleanEmail) &&
-        (!t.supabaseUserEmail || t.supabaseUserEmail.toLowerCase() !== cleanEmail)
+        (!t.email || t.email.toLowerCase() !== targetUserEmail) &&
+        (!t.supabaseUserEmail || t.supabaseUserEmail.toLowerCase() !== targetUserEmail)
       );
     }
-    if (supabaseUserId) {
-      db.tokens = db.tokens.filter((t) => t.supabaseUserId !== supabaseUserId);
+    if (targetSupabaseUserId) {
+      db.tokens = db.tokens.filter((t) => t.supabaseUserId !== targetSupabaseUserId);
     }
     saveDb(db);
 
@@ -595,7 +663,7 @@ apiRouter.post('/user/disconnect-and-delete', async (req: Request, res: Response
     }
 
     // 4. Delete user account from Supabase Auth
-    await deleteSupabaseUser(supabaseUserId, userEmail);
+    await deleteSupabaseUser(targetSupabaseUserId, targetUserEmail);
 
     res.json({
       success: true,
@@ -611,16 +679,36 @@ apiRouter.post('/user/disconnect-and-delete', async (req: Request, res: Response
 });
 
 /**
- * Get Supabase client configuration for browser Auth SDK
+ * Get Supabase client configuration for browser Auth SDK.
+ * Exposes strictly the public anonKey (never service_role key)
  */
 apiRouter.get('/supabase/client-config', (_req: Request, res: Response) => {
   const creds = getRawSupabaseCredentials();
   res.json({
     url: creds.url,
-    key: creds.key,
-    isConfigured: creds.isConfigured,
+    key: creds.anonKey, // ONLY public anon key!
+    isConfigured: Boolean(creds.url && creds.anonKey),
   });
 });
+
+/**
+ * Claim single-use OAuth auth ticket (avoids credentials in URL query strings and postMessage)
+ */
+apiRouter.post('/auth/claim-ticket', (req: Request, res: Response) => {
+  const { ticket } = req.body;
+  if (!ticket || typeof ticket !== 'string') {
+    return res.status(400).json({ error: 'Falta el ticket de autenticación' });
+  }
+  const payload = claimAuthTicket(ticket);
+  if (!payload) {
+    return res.status(400).json({ error: 'El ticket de autenticación es inválido o ha expirado.' });
+  }
+  res.json({
+    success: true,
+    data: payload,
+  });
+});
+
 
 /**
  * Generate OAuth Authorization URL
@@ -683,20 +771,49 @@ apiRouter.post('/auth/simulate', async (req: Request, res: Response) => {
 });
 
 /**
- * Seller Store Endpoints
+ * Seller Store Endpoints (Protected: requires authenticated user and verified ownership)
  */
 apiRouter.get('/seller/dashboard', async (req: Request, res: Response) => {
+  const authUser = await getAuthenticatedUser(req);
+  if (!authUser) {
+    return res.status(401).json({ error: 'No autorizado: inicia sesión para ver el panel de vendedor' });
+  }
+
+  const isAdmin = await isCallerAdmin(req);
+  const tokenId = (req.query.tokenId as string) || '';
+
   try {
-    const tokenId = (req.query.tokenId as string) || '';
-    if (!tokenId) {
-      const tokens = getAllTokens(false);
-      if (tokens.length === 0) {
-        return res.status(404).json({ error: 'No hay cuentas conectadas' });
+    const tokens = getAllTokens(false);
+    let targetToken = null;
+    if (tokenId) {
+      targetToken = tokens.find((t) => t.id === tokenId);
+    } else {
+      const verifiedEmail = (authUser.email || '').toLowerCase().trim();
+      targetToken = tokens.find((t) =>
+        (t.supabaseUserId && t.supabaseUserId === authUser.id) ||
+        (t.supabaseUserEmail && t.supabaseUserEmail.toLowerCase() === verifiedEmail) ||
+        (t.email && t.email.toLowerCase() === verifiedEmail)
+      );
+      if (!targetToken && isAdmin && tokens.length > 0) {
+        targetToken = tokens[0];
       }
-      const data = await getSellerDashboardData(tokens[0].id);
-      return res.json(data);
     }
-    const data = await getSellerDashboardData(tokenId);
+
+    if (!targetToken) {
+      return res.status(404).json({ error: 'No se encontró cuenta de Mercado Libre vinculada a tu usuario' });
+    }
+
+    if (!isAdmin) {
+      const verifiedEmail = (authUser.email || '').toLowerCase().trim();
+      const isOwner = (targetToken.supabaseUserId && targetToken.supabaseUserId === authUser.id) ||
+                      (targetToken.supabaseUserEmail && targetToken.supabaseUserEmail.toLowerCase() === verifiedEmail) ||
+                      (targetToken.email && targetToken.email.toLowerCase() === verifiedEmail);
+      if (!isOwner) {
+        return res.status(403).json({ error: 'No tienes autorización para acceder a los datos de esta tienda' });
+      }
+    }
+
+    const data = await getSellerDashboardData(targetToken.id);
     res.json(data);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -704,9 +821,33 @@ apiRouter.get('/seller/dashboard', async (req: Request, res: Response) => {
 });
 
 apiRouter.patch('/seller/products/:productId', async (req: Request, res: Response) => {
+  const authUser = await getAuthenticatedUser(req);
+  if (!authUser) {
+    return res.status(401).json({ error: 'No autorizado: inicia sesión para gestionar productos' });
+  }
+
+  const isAdmin = await isCallerAdmin(req);
   try {
     const { productId } = req.params;
     const { tokenId, price, status, available_quantity } = req.body;
+    if (!tokenId) {
+      return res.status(400).json({ error: 'Falta tokenId' });
+    }
+
+    if (!isAdmin) {
+      const tokens = getAllTokens(false);
+      const targetToken = tokens.find((t) => t.id === tokenId);
+      const verifiedEmail = (authUser.email || '').toLowerCase().trim();
+      const isOwner = targetToken && (
+        (targetToken.supabaseUserId && targetToken.supabaseUserId === authUser.id) ||
+        (targetToken.supabaseUserEmail && targetToken.supabaseUserEmail.toLowerCase() === verifiedEmail) ||
+        (targetToken.email && targetToken.email.toLowerCase() === verifiedEmail)
+      );
+      if (!isOwner) {
+        return res.status(403).json({ error: 'No tienes autorización para modificar productos de esta tienda' });
+      }
+    }
+
     const updated = await updateSellerProduct(tokenId, productId, {
       price,
       status,
@@ -719,15 +860,40 @@ apiRouter.patch('/seller/products/:productId', async (req: Request, res: Respons
 });
 
 apiRouter.post('/seller/questions/:questionId/answer', async (req: Request, res: Response) => {
+  const authUser = await getAuthenticatedUser(req);
+  if (!authUser) {
+    return res.status(401).json({ error: 'No autorizado: inicia sesión para responder preguntas' });
+  }
+
+  const isAdmin = await isCallerAdmin(req);
   try {
     const { questionId } = req.params;
     const { tokenId, answer } = req.body;
+    if (!tokenId) {
+      return res.status(400).json({ error: 'Falta tokenId' });
+    }
+
+    if (!isAdmin) {
+      const tokens = getAllTokens(false);
+      const targetToken = tokens.find((t) => t.id === tokenId);
+      const verifiedEmail = (authUser.email || '').toLowerCase().trim();
+      const isOwner = targetToken && (
+        (targetToken.supabaseUserId && targetToken.supabaseUserId === authUser.id) ||
+        (targetToken.supabaseUserEmail && targetToken.supabaseUserEmail.toLowerCase() === verifiedEmail) ||
+        (targetToken.email && targetToken.email.toLowerCase() === verifiedEmail)
+      );
+      if (!isOwner) {
+        return res.status(403).json({ error: 'No tienes autorización para responder preguntas de esta tienda' });
+      }
+    }
+
     const answered = await answerQuestion(tokenId, questionId, answer);
     res.json({ success: true, question: answered });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
 });
+
 
 /**
  * List all tokens - requires admin verification

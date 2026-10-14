@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { getRawSupabaseCredentials } from './db.js';
+import { encryptToString, decryptFromString } from './crypto.js';
 
 export interface SupabaseTokenPayload {
   userId: string | number;
@@ -38,13 +39,17 @@ export async function saveTokenToSupabase(payload: SupabaseTokenPayload): Promis
     const supabase = createClient(url, key);
     const expiresAt = new Date(Date.now() + (payload.expiresIn || 21600) * 1000).toISOString();
 
+    // Encrypt access_token and refresh_token with AES-256-GCM before persisting to Supabase at rest
+    const encryptedAccessToken = encryptToString(payload.accessToken);
+    const encryptedRefreshToken = encryptToString(payload.refreshToken);
+
     const row = {
       user_id: payload.userId,
       nickname: payload.nickname,
       email: payload.email || '',
       pais: payload.pais,
-      access_token: payload.accessToken,
-      refresh_token: payload.refreshToken,
+      access_token: encryptedAccessToken,
+      refresh_token: encryptedRefreshToken,
       expires_in: payload.expiresIn || 21600,
       expires_at: expiresAt,
       scope: payload.scope || '',
@@ -75,13 +80,40 @@ export async function saveTokenToSupabase(payload: SupabaseTokenPayload): Promis
       console.warn('Advertencia al guardar en Supabase meli_token/meli_tokens:', lastError);
     }
 
-    console.log(`[Supabase] Token guardado exitosamente para user_id: ${payload.userId}`);
+    console.log(`[Supabase] Token cifrado guardado exitosamente para user_id: ${payload.userId}`);
     return { success: true, data: savedData };
   } catch (err: any) {
     console.error('Excepción al conectar con Supabase:', err);
     return { success: false, error: err.message };
   }
 }
+
+/**
+ * Reads and decrypts Mercado Libre access token from Supabase
+ */
+export async function getDecryptedTokenFromSupabase(meliUserId: string | number): Promise<string | null> {
+  const { url, key, isConfigured } = getSupabaseCredentials();
+  if (!isConfigured) return null;
+  try {
+    const supabase = createClient(url, key);
+    for (const table of ['meli_token', 'meli_tokens']) {
+      try {
+        const { data } = await supabase
+          .from(table)
+          .select('access_token')
+          .eq('user_id', meliUserId)
+          .maybeSingle();
+        if (data?.access_token) {
+          return decryptFromString(data.access_token);
+        }
+      } catch {}
+    }
+  } catch (err) {
+    console.warn('[Supabase] Error reading token from supabase:', err);
+  }
+  return null;
+}
+
 
 /**
  * Automatically creates or provisions a Supabase user for the Mercado Libre seller
