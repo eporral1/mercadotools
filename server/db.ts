@@ -6,6 +6,9 @@ import {
   decryptData,
   maskToken,
   EncryptedPayload,
+  createCompactToken,
+  verifyCompactToken,
+  generateRandomToken,
 } from './crypto.js';
 
 export interface AuditEntry {
@@ -56,6 +59,7 @@ export interface OAuthStateRecord {
   redirectUri: string;
   supabaseUserEmail?: string;
   supabaseUserId?: string;
+  clientOrigin?: string;
 }
 
 interface DatabaseSchema {
@@ -67,6 +71,10 @@ interface DatabaseSchema {
 }
 
 function getSafeDataDir(): string {
+  const localDataDir = path.resolve(process.cwd(), '.data');
+  if (fs.existsSync(localDataDir)) {
+    return localDataDir;
+  }
   const tmpDataDir = path.join(os.tmpdir(), '.mercadotools_data');
   try {
     if (!fs.existsSync(tmpDataDir)) {
@@ -185,7 +193,8 @@ export function registerOAuthState(
   country: string,
   redirectUri: string,
   supabaseUserEmail?: string,
-  supabaseUserId?: string
+  supabaseUserId?: string,
+  clientOrigin?: string
 ): void {
   const db = getDb();
   cleanupExpiredStates(db);
@@ -196,24 +205,57 @@ export function registerOAuthState(
     redirectUri,
     supabaseUserEmail,
     supabaseUserId,
+    clientOrigin,
   });
   saveDb(db);
 }
 
 /**
- * Validate and consume an OAuth state token
+ * Validate and consume an OAuth state token (supports both stateless AES-256-GCM tokens and DB states)
  */
 export function consumeOAuthState(state: string): OAuthStateRecord | null {
+  if (!state || typeof state !== 'string') return null;
+
+  // 1. Try decrypting compact token first (completely stateless & resilient across serverless instances)
+  const verified = verifyCompactToken<{
+    nonce?: string;
+    country?: string;
+    redirectUri?: string;
+    email?: string;
+    userId?: string;
+    origin?: string;
+    _iat?: number;
+  }>(state, 15 * 60 * 1000);
+
+  if (verified) {
+    const db = getDb();
+    const idx = db.states.findIndex((s) => s.state === state);
+    if (idx !== -1) {
+      db.states.splice(idx, 1);
+      saveDb(db);
+    }
+    return {
+      state,
+      createdAt: verified._iat || Date.now(),
+      country: verified.country || 'ar',
+      redirectUri: verified.redirectUri || '',
+      supabaseUserEmail: verified.email,
+      supabaseUserId: verified.userId,
+      clientOrigin: verified.origin,
+    };
+  }
+
+  // 2. Check local db.states (fallback for plain states)
   const db = getDb();
   cleanupExpiredStates(db);
   const idx = db.states.findIndex((s) => s.state === state);
-  if (idx === -1) {
-    // If running in development or simulator mode, state might be flexible, but let's check
-    return null;
+  if (idx !== -1) {
+    const [record] = db.states.splice(idx, 1);
+    saveDb(db);
+    return record;
   }
-  const [record] = db.states.splice(idx, 1);
-  saveDb(db);
-  return record;
+
+  return null;
 }
 
 /**
@@ -535,27 +577,16 @@ export interface OneTimeAuthTicket {
   createdAt: number;
 }
 
-const oneTimeTickets = new Map<string, OneTimeAuthTicket>();
+const consumedTickets = new Set<string>();
 
 /**
- * Issues a single-use opaque ticket valid for 60 seconds (prevents leaking credentials in URLs or postMessage)
+ * Issues a single-use opaque ticket valid for 120 seconds (stateless via AES-256-GCM, works across serverless instances)
  */
 export function issueAuthTicket(payload: Omit<OneTimeAuthTicket, 'ticket' | 'createdAt'>): string {
-  const now = Date.now();
-  // Prune expired tickets
-  for (const [key, t] of oneTimeTickets.entries()) {
-    if (now - t.createdAt > 60000) {
-      oneTimeTickets.delete(key);
-    }
-  }
-  // Generate a random ticket string
-  const ticket = Math.random().toString(36).substring(2) + Date.now().toString(36) + Math.random().toString(36).substring(2);
-  oneTimeTickets.set(ticket, {
+  const token = createCompactToken({
     ...payload,
-    ticket,
-    createdAt: now,
   });
-  return ticket;
+  return token;
 }
 
 /**
@@ -563,13 +594,23 @@ export function issueAuthTicket(payload: Omit<OneTimeAuthTicket, 'ticket' | 'cre
  */
 export function claimAuthTicket(ticket: string): OneTimeAuthTicket | null {
   if (!ticket || typeof ticket !== 'string') return null;
-  const found = oneTimeTickets.get(ticket);
-  if (!found) return null;
-  oneTimeTickets.delete(ticket); // single use only!
-  if (Date.now() - found.createdAt > 60000) {
-    return null;
-  }
-  return found;
+  if (consumedTickets.has(ticket)) return null;
+  consumedTickets.add(ticket);
+  setTimeout(() => consumedTickets.delete(ticket), 120000);
+
+  const verified = verifyCompactToken<any>(ticket, 120 * 1000);
+  if (!verified) return null;
+
+  return {
+    ticket,
+    userId: verified.userId,
+    nickname: verified.nickname,
+    email: verified.email,
+    tokenHash: verified.tokenHash,
+    tempPassword: verified.tempPassword,
+    isExistingUser: Boolean(verified.isExistingUser),
+    createdAt: verified._iat || Date.now(),
+  };
 }
 
 

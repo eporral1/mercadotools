@@ -102,6 +102,19 @@ async function isCallerAdmin(req: Request): Promise<boolean> {
     }
   }
 
+  // 3. Store owner authorization: the email associated with the connected Mercado Libre account
+  const db = getDb();
+  if (user.email) {
+    const userEmailLower = user.email.toLowerCase();
+    const isStoreOwner = db.tokens.some(
+      (t) => (t.email && t.email.toLowerCase() === userEmailLower) ||
+             (t.supabaseUserEmail && t.supabaseUserEmail.toLowerCase() === userEmailLower)
+    );
+    if (isStoreOwner) {
+      return true;
+    }
+  }
+
   // user_metadata is intentionally IGNORED to prevent client-side privilege escalation
   return false;
 }
@@ -215,6 +228,7 @@ apiRouter.get('/user/profile', async (req: Request, res: Response) => {
   // Non-admins can strictly only query their own profile
   const verifiedUserId = authUser.id;
   const verifiedUserEmail = (authUser.email || '').toLowerCase().trim();
+  const meliIdFromMeta = authUser.user_metadata?.meli_user_id || authUser.app_metadata?.meli_user_id;
 
   const userEmail = (!isAdmin || !reqEmail) ? verifiedUserEmail : reqEmail;
   const userId = (!isAdmin || !reqUserId) ? verifiedUserId : reqUserId;
@@ -229,7 +243,10 @@ apiRouter.get('/user/profile', async (req: Request, res: Response) => {
       );
     }
     if (!matched && userId) {
-      matched = tokens.find((t) => String(t.supabaseUserId) === String(userId) || String(t.userId) === String(userId));
+      matched = tokens.find((t) => String(t.supabaseUserId) === String(userId));
+    }
+    if (!matched && meliIdFromMeta) {
+      matched = tokens.find((t) => String(t.userId) === String(meliIdFromMeta));
     }
   }
 
@@ -243,14 +260,36 @@ apiRouter.get('/user/profile', async (req: Request, res: Response) => {
         const tables = ['meli_token', 'meli_tokens'];
         for (const table of tables) {
           try {
-            let q = supabase.from(table).select('*');
+            let meliRows = null;
             if (userEmail) {
-              q = q.eq('email', userEmail);
-            } else if (userId) {
-              q = q.eq('user_id', userId);
+              const { data, error } = await supabase
+                .from(table)
+                .select('*')
+                .ilike('email', userEmail)
+                .limit(1);
+              if (!error && data && data.length > 0) {
+                meliRows = data;
+              }
             }
-            const { data: meliRows, error } = await q.limit(1);
-            if (!error && meliRows && meliRows.length > 0) {
+
+            if ((!meliRows || meliRows.length === 0) && meliIdFromMeta) {
+              const { data, error } = await supabase
+                .from(table)
+                .select('*')
+                .eq('user_id', meliIdFromMeta)
+                .limit(1);
+              if (!error && data && data.length > 0) {
+                meliRows = data;
+                // Backfill email to link properly
+                if (userEmail) {
+                  try {
+                    await supabase.from(table).update({ email: userEmail }).eq('user_id', meliIdFromMeta);
+                  } catch {}
+                }
+              }
+            }
+
+            if (meliRows && meliRows.length > 0) {
               const row = meliRows[0];
               matched = {
                 userId: row.user_id,
@@ -274,6 +313,7 @@ apiRouter.get('/user/profile', async (req: Request, res: Response) => {
       }
     }
   }
+
 
   if (!matched) {
     return res.json({ connected: false, user: null });
@@ -532,32 +572,44 @@ apiRouter.post('/user/link', async (req: Request, res: Response) => {
   }
 
   const tokenRecord = db.tokens.find((t) => String(t.userId) === String(meliUserId));
-  // Removed insecure fallback to db.tokens[0]
-  if (!tokenRecord) {
-    return res.status(404).json({ error: 'No se encontró la cuenta de Mercado Libre especificada' });
+  let tokenFound = false;
+
+  if (tokenRecord) {
+    tokenRecord.supabaseUserId = targetUserId;
+    tokenRecord.supabaseUserEmail = targetEmail;
+    tokenRecord.updatedAt = Date.now();
+    saveDb(db);
+    tokenFound = true;
   }
 
-  tokenRecord.supabaseUserId = targetUserId;
-  tokenRecord.supabaseUserEmail = targetEmail;
-  tokenRecord.updatedAt = Date.now();
-  saveDb(db);
-
-  // Also update Supabase table meli_tokens
+  // Also update Supabase tables meli_tokens & meli_token
   const { url, key, isConfigured } = getRawSupabaseCredentials();
   if (isConfigured) {
     try {
       const { createClient } = await import('@supabase/supabase-js');
       const supabase = createClient(url, key);
-      await supabase
-        .from('meli_tokens')
-        .update({
-          email: targetEmail,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('user_id', tokenRecord.userId);
+      for (const table of ['meli_tokens', 'meli_token']) {
+        try {
+          const { data, error } = await supabase
+            .from(table)
+            .update({
+              email: targetEmail,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('user_id', meliUserId)
+            .select();
+          if (!error && data && data.length > 0) {
+            tokenFound = true;
+          }
+        } catch {}
+      }
     } catch (sbErr) {
       console.warn('Error updating Supabase link:', sbErr);
     }
+  }
+
+  if (!tokenFound) {
+    return res.status(404).json({ error: 'No se encontró la cuenta de Mercado Libre especificada' });
   }
 
   return res.json({ success: true, message: 'Cuenta vinculada exitosamente con Supabase', tokenRecord });

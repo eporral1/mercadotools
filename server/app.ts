@@ -4,6 +4,7 @@ import { apiRouter, getCanonicalRedirectUri } from './routes.js';
 import { exchangeCodeForTokens, buildAuthUrl } from './meli.js';
 import {
   getRawClientCredentials,
+  getRawSupabaseCredentials,
   registerOAuthState,
   consumeOAuthState,
   issueAuthTicket,
@@ -11,7 +12,7 @@ import {
   saveDb,
 } from './db.js';
 import { provisionSupabaseUser } from './supabase.js';
-import { generateRandomToken } from './crypto.js';
+import { generateRandomToken, createCompactToken } from './crypto.js';
 
 dotenv.config();
 
@@ -79,9 +80,18 @@ const authMeliHandler = (req: Request, res: Response) => {
     const country = creds.country || 'ar';
     const userEmail = (req.query.userEmail as string || req.query.email as string || '').trim();
     const userId = (req.query.userId as string || '').trim();
+    const clientOrigin = (req.query.origin as string || '').trim() || getTargetOrigin(req);
     const redirectUri = getCanonicalRedirectUri(req);
-    const state = generateRandomToken(16);
-    registerOAuthState(state, country, redirectUri, userEmail, userId);
+    const nonce = generateRandomToken(8);
+    const state = createCompactToken({
+      nonce,
+      country,
+      redirectUri,
+      email: userEmail,
+      userId,
+      origin: clientOrigin,
+    });
+    registerOAuthState(state, country, redirectUri, userEmail, userId, clientOrigin);
     const authUrl = buildAuthUrl({
       clientId: creds.clientId,
       redirectUri,
@@ -109,7 +119,7 @@ app.get([
  */
 const authCallbackHandler = async (req: Request, res: Response) => {
   const { code, state, error, error_description } = req.query;
-  const targetOrigin = getTargetOrigin(req);
+  let targetOrigin = getTargetOrigin(req);
 
   if (error) {
     console.error('Mercado Libre OAuth returned error:', error, error_description);
@@ -178,6 +188,10 @@ const authCallbackHandler = async (req: Request, res: Response) => {
     `);
   }
 
+  if (stateRecord.clientOrigin) {
+    targetOrigin = stateRecord.clientOrigin;
+  }
+
   // 2. Validate authorization code
   if (!code || typeof code !== 'string') {
     return res.status(400).send(`
@@ -243,32 +257,78 @@ const authCallbackHandler = async (req: Request, res: Response) => {
     const meliEmail = userRecord.email || exchangeResult.userProfile?.email || '';
     const meliUserId = userRecord.userId;
 
-    // Automatically provision/create user in Supabase
-    let autoEmail = meliEmail;
+    // Check if the OAuth was started by an already authenticated user!
+    const existingSupabaseEmail = (stateRecord.supabaseUserEmail || '').toLowerCase().trim();
+    const existingSupabaseUserId = stateRecord.supabaseUserId || '';
+
+    let autoEmail = existingSupabaseEmail || meliEmail;
     let autoTempPassword = '';
     let autoTokenHash = '';
-    let isExistingUser = false;
-    try {
-      const prov = await provisionSupabaseUser(meliEmail, meliUserId);
-      autoEmail = prov.email;
-      autoTempPassword = prov.tempPassword || '';
-      autoTokenHash = prov.tokenHash || '';
-      isExistingUser = Boolean(prov.isExistingUser);
+    let isExistingUser = Boolean(existingSupabaseEmail);
 
-      if (prov.user?.id) {
-        userRecord.supabaseUserId = prov.user.id;
-        userRecord.supabaseUserEmail = autoEmail;
-        const db = getDb();
-        const storedItem = db.tokens.find(t => String(t.userId) === String(meliUserId));
-        if (storedItem) {
-          storedItem.supabaseUserId = prov.user.id;
-          storedItem.supabaseUserEmail = autoEmail;
-          if (!storedItem.email && autoEmail) storedItem.email = autoEmail;
-          saveDb(db);
+    if (existingSupabaseEmail) {
+      // User is already authenticated! Link this store directly to their account
+      userRecord.supabaseUserEmail = existingSupabaseEmail;
+      if (existingSupabaseUserId) userRecord.supabaseUserId = existingSupabaseUserId;
+
+      const db = getDb();
+      const storedItem = db.tokens.find(t => String(t.userId) === String(meliUserId));
+      if (storedItem) {
+        storedItem.supabaseUserEmail = existingSupabaseEmail;
+        storedItem.email = existingSupabaseEmail;
+        if (existingSupabaseUserId) storedItem.supabaseUserId = existingSupabaseUserId;
+        saveDb(db);
+      }
+
+      // Also ensure Supabase tables meli_token and meli_tokens have this user's email
+      const { url, key, isConfigured } = getRawSupabaseCredentials();
+      if (isConfigured) {
+        try {
+          const { createClient } = await import('@supabase/supabase-js');
+          const supabase = createClient(url, key);
+          for (const tbl of ['meli_token', 'meli_tokens']) {
+            try {
+              await supabase
+                .from(tbl)
+                .update({ email: existingSupabaseEmail, updated_at: new Date().toISOString() })
+                .eq('user_id', meliUserId);
+            } catch {}
+          }
+          if (existingSupabaseUserId) {
+            try {
+              await supabase.auth.admin.updateUserById(existingSupabaseUserId, {
+                user_metadata: { meli_user_id: meliUserId },
+              });
+            } catch {}
+          }
+        } catch (sbLinkErr) {
+          console.warn('Error linking in Supabase:', sbLinkErr);
         }
       }
-    } catch (provErr) {
-      console.warn('Could not auto-provision Supabase user:', provErr);
+    } else {
+      // Only provision a new user if no existing user was logged in
+      try {
+        const prov = await provisionSupabaseUser(meliEmail, meliUserId);
+        autoEmail = prov.email;
+        autoTempPassword = prov.tempPassword || '';
+        autoTokenHash = prov.tokenHash || '';
+        isExistingUser = Boolean(prov.isExistingUser);
+
+        if (prov.user?.id) {
+          userRecord.supabaseUserId = prov.user.id;
+          userRecord.supabaseUserEmail = autoEmail;
+          const db = getDb();
+          const storedItem = db.tokens.find(t => String(t.userId) === String(meliUserId));
+          if (storedItem) {
+            storedItem.supabaseUserId = prov.user.id;
+            storedItem.supabaseUserEmail = autoEmail;
+            if (!storedItem.email && autoEmail) storedItem.email = autoEmail;
+            saveDb(db);
+          }
+        }
+      } catch (provErr) {
+        console.warn('Could not auto-provision Supabase user:', provErr);
+      }
     }
 
     // Issue a short-lived, single-use ticket to prevent leaking credentials in URL or postMessage
@@ -293,7 +353,7 @@ const authCallbackHandler = async (req: Request, res: Response) => {
         </head>
         <body>
           <script>
-            if (window.opener) {
+            if (window.opener && !window.opener.closed) {
               try {
                 window.opener.postMessage({
                   type: 'MELI_AUTH_SUCCESS',
@@ -302,12 +362,17 @@ const authCallbackHandler = async (req: Request, res: Response) => {
                   nickname: ${JSON.stringify(userRecord.nickname)},
                 }, ${JSON.stringify(targetOrigin)});
               } catch (e) {}
+              setTimeout(function() {
+                window.close();
+              }, 400);
+            } else {
+              window.location.href = ${JSON.stringify(adminRedirectUrl)};
             }
-            window.location.href = ${JSON.stringify(adminRedirectUrl)};
           </script>
         </body>
       </html>
     `);
+
   } catch (err: any) {
     console.error('Unhandled callback error:', err);
     return res.status(500).send(`Error interno en callback: ${escapeHtml(err.message)}`);

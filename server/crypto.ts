@@ -3,8 +3,12 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 
-// Determine safe data directory (uses os.tmpdir to never write secrets into git project directory)
+// Determine safe data directory (checks local .data or uses os.tmpdir)
 function getSafeDataDir(): string {
+  const localDataDir = path.resolve(process.cwd(), '.data');
+  if (fs.existsSync(localDataDir)) {
+    return localDataDir;
+  }
   const tmpDataDir = path.join(os.tmpdir(), '.mercadotools_data');
   try {
     if (!fs.existsSync(tmpDataDir)) {
@@ -174,4 +178,42 @@ export function decryptFromString(ciphertext: string | null | undefined): string
   if (parts.length !== 5) return ciphertext;
   const [, , iv, tag, data] = parts;
   return decryptData({ iv, tag, data, algorithm: ALGORITHM });
+}
+
+/**
+ * Creates a compact, base64url-encoded encrypted token with timestamp (tamper-proof via AES-256-GCM)
+ */
+export function createCompactToken(payload: Record<string, unknown>): string {
+  const masterKey = getMasterKey();
+  const iv = crypto.randomBytes(IV_LENGTH);
+  const json = JSON.stringify({ ...payload, _iat: Date.now() });
+  const cipher = crypto.createCipheriv(ALGORITHM, masterKey, iv);
+  const ciphertext = Buffer.concat([cipher.update(json, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([iv, tag, ciphertext]).toString('base64url');
+}
+
+/**
+ * Verifies and decrypts a compact token. Returns null if invalid, tampered, or expired.
+ */
+export function verifyCompactToken<T = any>(token: string, maxAgeMs = 15 * 60 * 1000): T | null {
+  if (!token || typeof token !== 'string') return null;
+  try {
+    const masterKey = getMasterKey();
+    const buf = Buffer.from(token, 'base64url');
+    if (buf.length < IV_LENGTH + AUTH_TAG_LENGTH) return null;
+    const iv = buf.subarray(0, IV_LENGTH);
+    const tag = buf.subarray(IV_LENGTH, IV_LENGTH + AUTH_TAG_LENGTH);
+    const ciphertext = buf.subarray(IV_LENGTH + AUTH_TAG_LENGTH);
+    const decipher = crypto.createDecipheriv(ALGORITHM, masterKey, iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(decrypted);
+    if (parsed._iat && Date.now() - parsed._iat > maxAgeMs) {
+      return null;
+    }
+    return parsed as T;
+  } catch {
+    return null;
+  }
 }

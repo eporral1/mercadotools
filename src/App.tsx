@@ -232,8 +232,23 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
       setLoadingProfile(true);
       const query = `?userEmail=${encodeURIComponent(emailParam)}&userId=${encodeURIComponent(idParam)}`;
       const headers: Record<string, string> = {};
-      if (sessionRef.current?.access_token) {
-        headers['Authorization'] = `Bearer ${sessionRef.current.access_token}`;
+      
+      let token = sessionRef.current?.access_token;
+      if (!token && supabaseClient) {
+        try {
+          const { data } = await supabaseClient.auth.getSession();
+          token = data.session?.access_token;
+          if (data.session) {
+            setSession(data.session);
+            setUser(data.session.user);
+            sessionRef.current = data.session;
+            userRef.current = data.session.user;
+          }
+        } catch {}
+      }
+
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
       }
       const res = await fetch(`/api/user/profile${query}`, { headers });
       if (res.ok) {
@@ -246,7 +261,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
       setLoadingProfile(false);
       isFetchingProfile.current = false;
     }
-  }, []);
+  }, [supabaseClient]);
 
   useEffect(() => {
     if (currentPath === 'admin' && user?.id) {
@@ -305,7 +320,9 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
         }
       } else {
         navigateTo('admin');
-        fetchSellerProfile(ticketData.email);
+        const activeEmail = ticketData.email || userRef.current?.email;
+        const activeId = userRef.current?.id;
+        fetchSellerProfile(activeEmail, activeId);
       }
     } catch (err) {
       console.error('Error claiming auth ticket:', err);
@@ -329,6 +346,15 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
           const client = createClient(conf.url, conf.key);
           setSupabaseClient(client);
 
+          // Check current active session first
+          const { data: sessionData } = await client.auth.getSession();
+          if (sessionData?.session) {
+            setSession(sessionData.session);
+            setUser(sessionData.session.user);
+            sessionRef.current = sessionData.session;
+            userRef.current = sessionData.session.user;
+          }
+
           // Check if redirected from /auth/callback with single-use ticket
           const urlParams = new URLSearchParams(window.location.search);
           const ticketParam = urlParams.get('ticket');
@@ -337,14 +363,8 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
             autoLoginAttempted.current = true;
             window.history.replaceState({}, '', '/admin');
             await handleClaimTicket(ticketParam, client);
-          } else {
-            // Check current active session
-            const { data: sessionData } = await client.auth.getSession();
-            setSession(sessionData.session);
-            setUser(sessionData.session?.user ?? null);
-            if (sessionData.session?.user) {
-              fetchSellerProfile(sessionData.session.user.email, sessionData.session.user.id);
-            }
+          } else if (sessionData?.session?.user) {
+            fetchSellerProfile(sessionData.session.user.email, sessionData.session.user.id);
           }
 
           // Subscribe to auth state updates without trigger loop
@@ -424,11 +444,13 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
       if (e.data?.type === 'MELI_AUTH_SUCCESS') {
         showToast('¡Autenticación con Mercado Libre completada!', 'success');
         loadData();
-        if (e.data.ticket) {
+        if (userRef.current?.email) {
+          await fetchSellerProfile(userRef.current.email, userRef.current.id);
+        } else if (e.data.ticket) {
           await handleClaimTicket(e.data.ticket);
         } else {
           navigateTo('admin');
-          fetchSellerProfile();
+          await fetchSellerProfile();
         }
       } else if (e.data?.type === 'MELI_AUTH_ERROR') {
         showToast(`Error al autorizar: ${e.data.error}`, 'error');
@@ -480,19 +502,31 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
   const handleStartAuth = () => {
     try {
       setLoading(true);
-      const userEmailParam = user?.email ? `?userEmail=${encodeURIComponent(user.email)}&userId=${encodeURIComponent(user.id)}` : '';
+      const originParam = `&origin=${encodeURIComponent(window.location.origin)}`;
+      const userEmailParam = user?.email
+        ? `?userEmail=${encodeURIComponent(user.email)}&userId=${encodeURIComponent(user.id)}${originParam}`
+        : `?origin=${encodeURIComponent(window.location.origin)}`;
       const authUrl = `/auth/mercadolibre${userEmailParam}`;
-      const win = window.open(authUrl, '_blank', 'noopener,noreferrer');
+      const width = 600;
+      const height = 750;
+      const left = window.screenX + (window.outerWidth - width) / 2;
+      const top = window.screenY + (window.outerHeight - height) / 2;
+      const win = window.open(authUrl, 'meli_oauth_window', `width=${width},height=${height},left=${left},top=${top},status=yes,toolbar=no,menubar=no`);
       if (!win) {
         window.location.href = authUrl;
       }
     } catch (err: any) {
       console.error('Error starting auth:', err);
-      window.location.href = '/auth/mercadolibre';
+      const originParam = `&origin=${encodeURIComponent(window.location.origin)}`;
+      const userEmailParam = user?.email
+        ? `?userEmail=${encodeURIComponent(user.email)}&userId=${encodeURIComponent(user.id)}${originParam}`
+        : `?origin=${encodeURIComponent(window.location.origin)}`;
+      window.location.href = `/auth/mercadolibre${userEmailParam}`;
     } finally {
       setTimeout(() => setLoading(false), 2000);
     }
   };
+
 
   // Refresh token
   const handleRefreshToken = async (id: string) => {
@@ -1981,15 +2015,25 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
                     Haz clic en el botón para conectarla y empezar a recibir preguntas en WhatsApp.
                   </p>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', alignItems: 'center' }}>
-                    <a
-                      href={`/auth/mercadolibre?userEmail=${encodeURIComponent(user.email || '')}&userId=${encodeURIComponent(user.id || '')}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <button
+                      type="button"
+                      onClick={handleStartAuth}
+                      disabled={loading}
                       className="primary"
-                      style={{ marginInline: 'auto', textDecoration: 'none' }}
+                      style={{
+                        marginInline: 'auto',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '8px',
+                        padding: '12px 24px',
+                        fontSize: '15px',
+                        fontWeight: 700,
+                      }}
                     >
-                      🔗 Conectar mi cuenta de Mercado Libre
-                    </a>
+                      {loading ? 'Abriendo Mercado Libre...' : '🔗 Conectar mi cuenta de Mercado Libre'}
+                    </button>
                     <button
                       type="button"
                       disabled={disconnecting}

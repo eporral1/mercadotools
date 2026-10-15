@@ -357,14 +357,17 @@ export async function exchangeCodeForTokens(params: {
     // Real refresh_token from Mercado Libre (starts with TG-...)
     const refreshToken = json.refresh_token ? String(json.refresh_token) : '';
 
-    const userEmail = profile?.email || json.email || params.supabaseUserEmail || '';
+    // Prioritize authenticated Supabase user email so the store is linked to the user account
+    const userEmail = (params.supabaseUserEmail && params.supabaseUserEmail.trim() !== '')
+      ? params.supabaseUserEmail.trim().toLowerCase()
+      : (profile?.email || json.email || '');
 
     const stored = upsertTokenRecord({
       userId,
       nickname: profile?.nickname || `ML_User_${userId}`,
       email: userEmail,
       supabaseUserId: params.supabaseUserId,
-      supabaseUserEmail: params.supabaseUserEmail,
+      supabaseUserEmail: params.supabaseUserEmail || userEmail,
       siteId,
       country: countryCode,
       accessToken,
@@ -389,13 +392,14 @@ export async function exchangeCodeForTokens(params: {
         nickname: profile?.nickname || `ML_User_${userId}`,
         email: userEmail,
         supabaseUserId: params.supabaseUserId,
-        supabaseUserEmail: params.supabaseUserEmail,
+        supabaseUserEmail: params.supabaseUserEmail || userEmail,
         pais: countryCode.toUpperCase(),
         accessToken,
         refreshToken,
         expiresIn: Number(json.expires_in) || 21600,
         scope: String(json.scope || ''),
       });
+
     } catch (sbErr) {
       console.warn('Supabase save error:', sbErr);
     }
