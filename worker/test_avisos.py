@@ -77,8 +77,16 @@ class TestWorker(unittest.TestCase):
         self.assertEqual(self.execute('enviar'), 1)
         self.assertEqual(len(self.server.calls), 2)
 
-    def test_local_default(self):
-        self.assertEqual(WhatsApp({}, None).url, 'http://localhost:3000/send')
+    def test_external_destination(self):
+        self.assertEqual(WhatsApp({}, None).url, '')
+        with self.assertRaises(ValueError):
+            run(dict(self.cfg, WHATSAPP_URL=''), None, 'enviar', lambda *a: self.fail('HTTP'))
+        url = 'https://sender.example.org/send'
+        validate_url(url)
+        for token in ('', 'private'):
+            sender = WhatsApp(dict(WHATSAPP_URL=url, WHATSAPP_TOKEN=token), lambda *a: a)
+            body = dict(numero='541111111111', mensaje='Prueba')
+            self.assertEqual(sender.send('1:2', body), (url, body, token, 15, '1:2'))
         for url in ('http://example.org/send', 'https://example.org/send'):
             with self.assertRaises(ValueError):
                 validate_url(url, '')

@@ -1,6 +1,5 @@
 import json
 import secrets
-import socket
 import subprocess
 import sys
 from urllib.request import build_opener
@@ -16,13 +15,8 @@ def main():
             file.write(template.replace("WORKER_API_KEY=", "WORKER_API_KEY=" + secrets.token_hex(32)))
         print("Configuración local creada. Copiá WORKER_API_KEY a Vercel antes de probar.")
     cfg = config()
-    local_ready = False
-    try:
-        with socket.create_connection(("localhost", 3000), 2):
-            local_ready = True
-            print("Puerto 3000 local disponible. No se envió ningún mensaje.")
-    except OSError:
-        print("No se detectó el emisor en localhost:3000.")
+    if not cfg.get("WHATSAPP_URL"):
+        print("Falta WHATSAPP_URL. Usá la opción 1 para configurar la URL de envío.")
     base = cfg["APP_URL"].rstrip("/")
     ready = False
     try:
@@ -59,8 +53,10 @@ def main():
             print("Primero verificá el backend y reiniciá este programa.")
             continue
         if option == "4":
-            if not local_ready and cfg.get("WHATSAPP_URL") == "http://localhost:3000/send":
-                print("Encendé el emisor y volvé a abrir el programa.")
+            try:
+                validate_url(config().get("WHATSAPP_URL", ""))
+            except ValueError:
+                print("Revisá WHATSAPP_URL en la opción 1. Usá HTTPS para un emisor externo.")
                 continue
             print("Se incluirán las preguntas pendientes sin marcar. Detené con Ctrl+C.")
             if input("Escribí ENVIAR para confirmar: ").strip() != "ENVIAR":

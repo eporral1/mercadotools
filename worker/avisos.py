@@ -31,7 +31,7 @@ def config():
     return os.environ
 
 
-def validate_url(url, auth):
+def validate_url(url, auth=True):
     p = urlsplit(url)
     local = p.hostname in ("127.0.0.1", "localhost", "::1")
     if not p.hostname or p.username is not None or p.fragment or p.query:
@@ -43,7 +43,7 @@ def validate_url(url, auth):
 
 
 def post(url, payload, key, timeout, event=None):
-    validate_url(url, key)
+    validate_url(url, key or event is not None)
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     if key:
         headers["Authorization"] = "Bearer " + key
@@ -102,7 +102,7 @@ def run(cfg, db, mode, send=post):
         raise ValueError("Configurá APP_URL y WORKER_API_KEY")
     sender = WhatsApp(cfg, send)
     if mode == "enviar":
-        validate_url(sender.url, sender.token)
+        validate_url(sender.url)
         if sender.token == key:
             raise ValueError("Usá claves distintas")
     seller = cfg.get("SELLER_ID", "")

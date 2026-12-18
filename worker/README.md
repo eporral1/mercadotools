@@ -5,10 +5,10 @@ Python 3.10 o posterior con SQLite. Sin pip y sin abrir puertos. El proceso hace
 ## Instalación
 
 1. Desplegá el backend del paquete completo según BETA.md. Pausá cualquier automatización previa para evitar duplicados.
-2. Ubicá esta carpeta fuera de la raíz pública del hosting, en una máquina con disco persistente. Si mantenés http://localhost:3000/send, debe ser la misma máquina y red local de procesos que usa el emisor. Un contenedor separado tiene su propio localhost. El servidor de desarrollo web también usa 3000 por defecto. Si probás la web localmente, asignale otro puerto con PORT=3001 y ajustá APP_URL y el callback.
-3. Copiá .env.example a .env dentro de esta carpeta o configurá las variables desde el hosting. El entorno del proceso tiene prioridad. Usá una línea NOMBRE=valor sin comillas. Restringí el acceso al archivo y no lo subas a Git. En Linux usá chmod 600 .env.
+2. Ejecutá Python en Windows o en un hosting con disco persistente, fuera de la raíz pública. Solo realiza solicitudes salientes. En Windows abrí MercadoTools.cmd y elegí 1 para editar la configuración.
+3. Si todavía no existe .env, copiá .env.example a .env dentro de esta carpeta o configurá las variables desde el hosting. El entorno del proceso tiene prioridad. Usá una línea NOMBRE=valor sin comillas. Restringí el acceso al archivo y no lo subas a Git. En Linux usá chmod 600 .env.
 4. Indicá APP_URL sin ruta y la misma WORKER_API_KEY privada que usa el backend. No copies claves de Supabase, Mercado Libre ni DB_ENCRYPTION_KEY. Para probar una sola cuenta configurá SELLER_ID con su ID numérico de Mercado Libre. Este filtro limita la consulta y no restringe los permisos de la clave.
-5. Si el emisor está en otra máquina usá una URL HTTPS protegida y WHATSAPP_TOKEN para autenticación Bearer. El emisor tiene que verificar esa clave. No expongas el puerto local a Internet. El adaptador actual requiere POST con numero y mensaje. Un 2xx con JSON de éxito, cuerpo vacío o texto OK indica aceptación por el emisor. No confirma entrega al teléfono.
+5. Configurá WHATSAPP_URL con la URL HTTPS completa del endpoint externo, incluida su ruta, sin parámetros de consulta. Si usa autenticación Bearer indicá solo el valor en WHATSAPP_TOKEN. Si no la usa dejalo en blanco. No hay destino predeterminado. El adaptador actual requiere POST con numero y mensaje. Un 2xx con JSON de éxito, cuerpo vacío o texto OK indica aceptación por el emisor. No confirma entrega al teléfono.
 
 ## Primera ejecución
 

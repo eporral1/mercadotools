@@ -3,7 +3,7 @@
 
 class WhatsApp:
     def __init__(self, cfg, post):
-        self.url = cfg.get("WHATSAPP_URL") or "http://localhost:3000/send"
+        self.url = cfg.get("WHATSAPP_URL", "").strip()
         self.token = cfg.get("WHATSAPP_TOKEN", "")
         self.post = post
 
