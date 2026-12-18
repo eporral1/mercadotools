@@ -2,6 +2,7 @@ import json
 import sqlite3
 import threading
 import unittest
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -49,7 +50,8 @@ class TestWorker(unittest.TestCase):
     def execute(self, mode):
         db = history(self.path)
         try:
-            return run(self.cfg, db, mode)
+            with patch("meli_directo.questions", return_value={"questions": self.server.questions, "failed": []}):
+                return run(self.cfg, db, mode)
         finally:
             db.close()
 
@@ -94,3 +96,12 @@ class TestWorker(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class TestEncryption(unittest.TestCase):
+    def test_compatible_roundtrip(self):
+        from meli_directo import encryption_key, encrypt, decrypt
+        key = encryption_key({"DB_ENCRYPTION_KEY": "a" * 64})
+        self.assertEqual(key, bytes.fromhex("a" * 64))
+        self.assertEqual(decrypt(encrypt("test-token", key), key), "test-token")
+        with self.assertRaises(Exception):
+            decrypt(encrypt("test-token", key), bytes(32))

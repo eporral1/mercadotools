@@ -23,25 +23,17 @@ def main():
         template = (HERE / ".env.example").read_text(encoding="utf-8-sig")
         with env.open("x", encoding="utf-8") as file:
             file.write(template.replace("WORKER_API_KEY=", "WORKER_API_KEY=" + secrets.token_hex(32)))
-        print("Configuración local creada. Copiá WORKER_API_KEY a Vercel antes de probar.")
+        print("Configuración local creada. Completá las variables de Supabase y Mercado Libre.")
     cfg = config()
     if not cfg.get("WHATSAPP_URL"):
         print("Falta WHATSAPP_URL. Usá la opción 1 para configurar la URL de envío.")
-    base = cfg["APP_URL"].rstrip("/")
-    ready = False
-    try:
-        validate_url(base, True)
-        with build_opener(NoRedirect).open(base + "/api/supabase/client-config", timeout=8) as r:
-            missing = json.load(r).get("missing")
-        if missing == []:
-            print("Backend actualizado detectado.")
-            ready = True
-        elif isinstance(missing, list):
-            print("Falta configurar en Vercel:", ", ".join(missing))
-        else:
-            print("Falta publicar el backend actualizado.")
-    except (OSError, ValueError, AttributeError) as exc:
-        print("No se pudo verificar la API web.", getattr(exc, "code", ""), "Revisá el despliegue.")
+    missing = [name for name in ("SUPABASE_URL", "SUPABASE_KEY", "DB_ENCRYPTION_KEY",
+               "MELI_CLIENT_ID", "MELI_CLIENT_SECRET") if not cfg.get(name)]
+    ready = not missing
+    if missing:
+        print("Faltan variables:", ", ".join(missing))
+    else:
+        print("Configuración local completa. Conexión pendiente de probar.")
     if "--diagnostico" in sys.argv:
         return
     while True:
@@ -64,7 +56,7 @@ def main():
         if option not in ("2", "3", "4", "5"):
             continue
         if not ready and option != "5":
-            print("Primero verificá el backend y reiniciá este programa.")
+            print("Completá la configuración local y reiniciá este programa.")
             continue
         if option == "4":
             try:

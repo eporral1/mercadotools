@@ -96,19 +96,12 @@ def run(cfg, db, mode, send=post):
             print("Verificar en el emisor:", event)
         print("Envíos por revisar:", len(rows))
         return int(bool(rows))
-    key = cfg.get("WORKER_API_KEY", "")
-    base = cfg.get("APP_URL", "").rstrip("/")
-    if len(key) < 32 or not base or urlsplit(base).path:
-        raise ValueError("Configurá APP_URL y WORKER_API_KEY")
+    from meli_directo import questions as consultar
     sender = WhatsApp(cfg, send)
     if mode == "enviar":
         validate_url(sender.url)
-        if sender.token == key:
-            raise ValueError("Usá claves distintas")
-    seller = cfg.get("SELLER_ID", "")
-    if seller and not re.fullmatch(r"[1-9][0-9]*", seller):
-        raise ValueError("SELLER_ID inválido")
-    data = send(base + "/api/internal/questions", {"sellerId": seller} if seller else {}, key, 55)
+    data = consultar(cfg)
+    seller = cfg.get("SELLER_ID", "").strip()
     questions, failed = data["questions"], data["failed"]
     if not isinstance(questions, list) or not isinstance(failed, list):
         raise ValueError("Respuesta inesperada")
