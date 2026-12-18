@@ -107,6 +107,12 @@ def run(cfg, db, mode, send=post):
         raise ValueError("Respuesta inesperada")
     if failed:
         print("Tiendas con error:", len(failed), file=sys.stderr)
+    if mode == "buscar":
+        for question in questions:
+            print("Vendedor", question["sellerId"], "| Pregunta", question["questionId"],
+                  "|", question.get("text", ""), flush=True)
+        print("Preguntas pendientes:", len(questions), "| Tiendas con error:", len(failed), flush=True)
+        return int(bool(failed))
     seen = set()
     sent = errors = 0
     for q in questions:
@@ -147,12 +153,12 @@ def run(cfg, db, mode, send=post):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("modo", nargs="?", default="probar",
-                        choices=["probar", "inicializar", "enviar", "revisar", "reintentar", "confirmar"])
+                        choices=["buscar", "probar", "inicializar", "enviar", "revisar", "reintentar", "confirmar"])
     parser.add_argument("--evento", help="ID_VENDEDOR:ID_PREGUNTA")
     parser.add_argument("--cada", type=int, default=0, help="Intervalo de ejecución en segundos")
     args = parser.parse_args()
-    if args.cada and (args.cada < 60 or args.modo != "enviar"):
-        parser.error("--cada requiere enviar y al menos 60 segundos")
+    if args.cada and (args.cada < 60 or args.modo not in ("enviar", "buscar")):
+        parser.error("--cada requiere buscar o enviar y al menos 60 segundos")
     if args.modo in ("confirmar", "reintentar") and not args.evento:
         parser.error("Falta --evento")
     os.umask(0o077)
