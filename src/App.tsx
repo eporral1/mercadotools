@@ -220,6 +220,9 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
   const lastFetchedKey = useRef<string | null>(null);
 
   // Fetch safe seller profile for /admin (authenticated with Bearer token)
+  const [testQuestion, setTestQuestion] = useState('');
+  const [testPreview, setTestPreview] = useState('');
+
   const fetchSellerProfile = useCallback(async (_email?: string, _id?: string) => {
     const current = sessionRef.current;
     if (!current) return;
@@ -1686,6 +1689,24 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
                 </div>
               ) : isConnected && userProfile ? (
                 <div style={{ background: '#fff', border: '1px solid #e5ebef', borderRadius: '16px', padding: '36px', boxShadow: '0 10px 30px rgba(25, 59, 75, 0.05)' }}>
+                  <section style={{marginBottom: 24, padding: 16, border: '1px solid #cbd5e1', borderRadius: 12}}>
+                    <h3 style={{marginTop: 0}}>Pregunta de prueba</h3>
+                    <form onSubmit={event => {
+                      event.preventDefault();
+                      if (testQuestion.trim()) setTestPreview(testQuestion.trim());
+                    }}>
+                      <input value={testQuestion} maxLength={1000} required
+                        onChange={event => {setTestQuestion(event.target.value); setTestPreview('');}}
+                        placeholder="¿Tenés stock en color negro?"
+                        aria-label="Texto de la pregunta de prueba"
+                        style={{padding: 10, width: '100%', border: '1px solid #cbd5e1', borderRadius: 8}} />
+                      <button className="primary" type="submit" style={{marginTop: 10}}>Simular pregunta</button>
+                    </form>
+                    {testPreview && <div role="status" style={{marginTop: 12, whiteSpace: 'pre-wrap'}}>
+                      Vista previa del aviso{'\n'}🤔 PREGUNTA ML{'\n'}{testPreview}
+                      <p style={{fontSize: 12}}>Simulación local. No se publicó ni se envió por WhatsApp.</p>
+                    </div>}
+                  </section>
                   {/* User Profile Header */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '16px', paddingBottom: '24px', borderBottom: '1px solid #e5ebef' }}>
                     <div style={{ width: '56px', height: '56px', borderRadius: '50%', background: '#ffe600', border: '2px solid #e2d000', display: 'grid', placeItems: 'center', fontSize: '24px', fontWeight: 800, color: '#243746' }}>
