@@ -495,17 +495,7 @@ export async function refreshMercadoLibreToken(id: string): Promise<{
       actionDetails: `Token rotado exitosamente. Nuevo Refresh Token guardado y cifrado.`,
     });
 
-    // Update Supabase
-    saveTokenToSupabase({
-      userId: json.user_id || tokenRecord.userId,
-      nickname: tokenRecord.nickname,
-      email: tokenRecord.email || '',
-      pais: (tokenRecord.country || 'ar').toUpperCase(),
-      accessToken: String(json.access_token || ''),
-      refreshToken: json.refresh_token ? String(json.refresh_token) : String(tokenRecord.refreshToken || ''),
-      expiresIn: json.expires_in || 21600,
-      scope: json.scope || tokenRecord.scope,
-    }).catch((err) => console.warn('Supabase refresh update error:', err));
+    // Local demo records must never overwrite production credentials.
 
     return { success: true, data: updated };
   } catch (err: any) {

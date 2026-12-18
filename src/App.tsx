@@ -87,11 +87,10 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
 
-  // Check if current authenticated user is admin via Supabase (app_metadata.role or user_metadata.role or is_admin flag)
+  // Only trust server-managed roles
   const isUserAdmin = Boolean(
     user && (
-      (user.app_metadata && (user.app_metadata.role === 'admin' || user.app_metadata.is_admin === true)) ||
-      (user.user_metadata && (user.user_metadata.role === 'admin' || user.user_metadata.is_admin === true))
+      (user.app_metadata && (user.app_metadata.role === "admin" || user.app_metadata.is_admin === true))
     )
   );
 
@@ -105,7 +104,7 @@ export default function App() {
   const [isEditingPhone, setIsEditingPhone] = useState(false);
 
   // Supabase Auth Form State
-  const [authMode, setAuthMode] = useState<'login' | 'signup' | 'magic'>('login');
+  const [authMode,setAuthMode]=useState<'login'|'signup'|'magic'>(()=>location.search.includes('registro')?'signup':'login');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
@@ -147,35 +146,7 @@ export default function App() {
   const devCallbackUrl = 'https://ais-dev-w2kljcannn655ojhtmguun-46968805981.us-west1.run.app/auth/callback';
   const prodCallbackUrl = 'https://ais-pre-w2kljcannn655ojhtmguun-46968805981.us-west1.run.app/auth/callback';
 
-  const supabaseSqlScript = `-- 1. Crea la tabla meli_token o meli_tokens en el SQL Editor de Supabase
-CREATE TABLE IF NOT EXISTS meli_tokens (
-    user_id BIGINT PRIMARY KEY,
-    nickname TEXT,
-    email TEXT,
-    pais TEXT,
-    access_token TEXT NOT NULL,
-    refresh_token TEXT,
-    expires_in INTEGER,
-    expires_at TIMESTAMPTZ,
-    scope TEXT,
-    telefono TEXT,
-    active BOOLEAN DEFAULT true,
-    updated_at TIMESTAMPTZ DEFAULT NOW(),
-    created_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- Si ya tienes la tabla creada, agrega el campo active y telefono:
--- ALTER TABLE meli_tokens ADD COLUMN IF NOT EXISTS active BOOLEAN DEFAULT true;
--- ALTER TABLE meli_tokens ADD COLUMN IF NOT EXISTS telefono TEXT;
-
--- 2. Habilita RLS (Row Level Security)
-ALTER TABLE meli_tokens ENABLE ROW LEVEL SECURITY;
-
--- 3. Permite operaciones de backend con la key de Supabase
-CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
-    FOR ALL
-    USING (true)
-    WITH CHECK (true);`;
+  const supabaseSqlScript = '-- Usar la migración revisada de supabase/seguridad.sql desde el servidor.';
 
   const showToast = (message: string, type: 'success' | 'error' | 'info' = 'info') => {
     setToast({ message, type });
@@ -215,121 +186,25 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
   const sessionRef = useRef<Session | null>(null);
   sessionRef.current = session;
 
-  const isFetchingProfile = useRef(false);
-  const lastFetchedKey = useRef<string | null>(null);
-
-  // Fetch safe seller profile for /admin (authenticated with Bearer token)
-  const fetchSellerProfile = useCallback(async (overrideEmail?: string, overrideId?: string) => {
-    const emailParam = overrideEmail !== undefined ? overrideEmail : (userRef.current?.email || '');
-    const idParam = overrideId !== undefined ? overrideId : (userRef.current?.id || '');
-    if (!emailParam && !idParam) {
-      setSellerProfile(null);
-      return;
-    }
-    if (isFetchingProfile.current) return;
+  const fetchSellerProfile = useCallback(async () => {
+    const current=sessionRef.current;
+    if(!current) return;
+    setLoadingProfile(true);
     try {
-      isFetchingProfile.current = true;
-      setLoadingProfile(true);
-      const query = `?userEmail=${encodeURIComponent(emailParam)}&userId=${encodeURIComponent(idParam)}`;
-      const headers: Record<string, string> = {};
-      
-      let token = sessionRef.current?.access_token;
-      if (!token && supabaseClient) {
-        try {
-          const { data } = await supabaseClient.auth.getSession();
-          token = data.session?.access_token;
-          if (data.session) {
-            setSession(data.session);
-            setUser(data.session.user);
-            sessionRef.current = data.session;
-            userRef.current = data.session.user;
-          }
-        } catch {}
-      }
-
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
-      const res = await fetch(`/api/user/profile${query}`, { headers });
-      if (res.ok) {
-        const d = await res.json();
-        setSellerProfile(d);
-      }
-    } catch (err) {
-      console.error('Error fetching seller profile:', err);
-    } finally {
-      setLoadingProfile(false);
-      isFetchingProfile.current = false;
-    }
-  }, [supabaseClient]);
-
-  useEffect(() => {
-    if (currentPath === 'admin' && user?.id) {
-      const currentKey = `${user.id}_admin`;
-      if (lastFetchedKey.current !== currentKey) {
-        lastFetchedKey.current = currentKey;
-        fetchSellerProfile(user.email, user.id);
-      }
-    } else if (currentPath !== 'admin') {
-      lastFetchedKey.current = null;
-    }
-  }, [currentPath, user?.id, user?.email, fetchSellerProfile]);
-
+      const response=await fetch('/api/user/profile',{headers:{Authorization:'Bearer '+current.access_token}});
+      if(!response.ok) throw Error();
+      const profile=await response.json();
+      if(current.user.id===sessionRef.current?.user.id)setSellerProfile(profile);
+    } catch { showToast('No pudimos cargar la tienda. Volvé a intentar.', 'error'); }
+    finally {setLoadingProfile(false);}
+  },[]);
+  useEffect(()=>{
+    setSellerProfile(null);
+    setPhoneInput('');
+    setIsEditingPhone(false);
+    if(currentPath==='admin' && session?.user.id) void fetchSellerProfile();
+  },[currentPath, session?.user.id, fetchSellerProfile]);
   const supabaseInitialized = useRef(false);
-  const autoLoginAttempted = useRef(false);
-
-  // Exchanges a short-lived opaque ticket for one-time auth data
-  const handleClaimTicket = useCallback(async (ticket: string, activeClient?: any) => {
-    const client = activeClient || supabaseClient;
-    if (!ticket) return;
-    try {
-      setAutoLoggingIn(true);
-      const res = await fetch('/api/auth/claim-ticket', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ticket }),
-      });
-      if (!res.ok) return;
-      const json = await res.json();
-      const ticketData = json.data;
-      if (!ticketData) return;
-
-      if (ticketData.tokenHash && client) {
-        const { data: verifyData, error: verifyErr } = await client.auth.verifyOtp({
-          token_hash: ticketData.tokenHash,
-          type: 'magiclink',
-        });
-        if (!verifyErr && verifyData?.user) {
-          setSession(verifyData.session);
-          setUser(verifyData.user);
-          setMustCreatePassword(false);
-          showToast('¡Bienvenido de vuelta! Sesión iniciada.', 'success');
-          fetchSellerProfile(verifyData.user.email, verifyData.user.id);
-        }
-      } else if (ticketData.email && ticketData.tempPassword && client) {
-        const { data: signInData, error: signInErr } = await client.auth.signInWithPassword({
-          email: ticketData.email,
-          password: ticketData.tempPassword,
-        });
-        if (!signInErr && signInData?.user) {
-          setSession(signInData.session);
-          setUser(signInData.user);
-          setMustCreatePassword(!ticketData.isExistingUser);
-          showToast('¡Cuenta de Mercado Libre conectada y usuario autenticado!', 'success');
-          fetchSellerProfile(signInData.user.email, signInData.user.id);
-        }
-      } else {
-        navigateTo('admin');
-        const activeEmail = ticketData.email || userRef.current?.email;
-        const activeId = userRef.current?.id;
-        fetchSellerProfile(activeEmail, activeId);
-      }
-    } catch (err) {
-      console.error('Error claiming auth ticket:', err);
-    } finally {
-      setAutoLoggingIn(false);
-    }
-  }, [supabaseClient, fetchSellerProfile]);
 
   // Fetch Supabase client config and initialize SDK ONCE
   const initSupabaseClient = useCallback(async () => {
@@ -355,18 +230,6 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
             userRef.current = sessionData.session.user;
           }
 
-          // Check if redirected from /auth/callback with single-use ticket
-          const urlParams = new URLSearchParams(window.location.search);
-          const ticketParam = urlParams.get('ticket');
-
-          if (ticketParam && !autoLoginAttempted.current) {
-            autoLoginAttempted.current = true;
-            window.history.replaceState({}, '', '/admin');
-            await handleClaimTicket(ticketParam, client);
-          } else if (sessionData?.session?.user) {
-            fetchSellerProfile(sessionData.session.user.email, sessionData.session.user.id);
-          }
-
           // Subscribe to auth state updates without trigger loop
           const { data: authListener } = client.auth.onAuthStateChange((_event, currentSession) => {
             setSession(currentSession);
@@ -389,7 +252,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
     } finally {
       setAuthChecking(false);
     }
-  }, [handleClaimTicket, fetchSellerProfile]);
+  }, []);
 
 
   useEffect(() => {
@@ -433,32 +296,13 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
     }
   }, [loadData, currentPath, isUserAdmin]);
 
-  // Listen for callback message
-  useEffect(() => {
-    const handleMessage = async (e: MessageEvent) => {
-      // Point 5 fix: STRICT ORIGIN VALIDATION
-      if (e.origin !== window.location.origin) {
-        return;
-      }
-
-      if (e.data?.type === 'MELI_AUTH_SUCCESS') {
-        showToast('¡Autenticación con Mercado Libre completada!', 'success');
-        loadData();
-        if (userRef.current?.email) {
-          await fetchSellerProfile(userRef.current.email, userRef.current.id);
-        } else if (e.data.ticket) {
-          await handleClaimTicket(e.data.ticket);
-        } else {
-          navigateTo('admin');
-          await fetchSellerProfile();
-        }
-      } else if (e.data?.type === 'MELI_AUTH_ERROR') {
-        showToast(`Error al autorizar: ${e.data.error}`, 'error');
-      }
-    };
-    window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
-  }, [loadData, fetchSellerProfile, handleClaimTicket]);
+  useEffect(()=>{
+    const result=new URLSearchParams(location.search).get('meli');
+    if(!result)return;
+    history.replaceState({},'', '/admin');
+    if(result==='ok')showToast('Mercado Libre conectado. Revisá el número y activá los avisos.', 'success');
+    else showToast('No se pudo vincular. Verificá que la tienda no esté asociada a otra cuenta y volvé a intentar.', 'error');
+  },[]);
 
 
   // Save Mercado Libre & Supabase Credentials
@@ -499,32 +343,15 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
   };
 
   // Launch OAuth authorization directly with Mercado Libre
-  const handleStartAuth = () => {
+  const handleStartAuth = async () => {
+    if(!session) return navigateTo('admin');
+    setLoading(true);
     try {
-      setLoading(true);
-      const originParam = `&origin=${encodeURIComponent(window.location.origin)}`;
-      const userEmailParam = user?.email
-        ? `?userEmail=${encodeURIComponent(user.email)}&userId=${encodeURIComponent(user.id)}${originParam}`
-        : `?origin=${encodeURIComponent(window.location.origin)}`;
-      const authUrl = `/auth/mercadolibre${userEmailParam}`;
-      const width = 600;
-      const height = 750;
-      const left = window.screenX + (window.outerWidth - width) / 2;
-      const top = window.screenY + (window.outerHeight - height) / 2;
-      const win = window.open(authUrl, 'meli_oauth_window', `width=${width},height=${height},left=${left},top=${top},status=yes,toolbar=no,menubar=no`);
-      if (!win) {
-        window.location.href = authUrl;
-      }
-    } catch (err: any) {
-      console.error('Error starting auth:', err);
-      const originParam = `&origin=${encodeURIComponent(window.location.origin)}`;
-      const userEmailParam = user?.email
-        ? `?userEmail=${encodeURIComponent(user.email)}&userId=${encodeURIComponent(user.id)}${originParam}`
-        : `?origin=${encodeURIComponent(window.location.origin)}`;
-      window.location.href = `/auth/mercadolibre${userEmailParam}`;
-    } finally {
-      setTimeout(() => setLoading(false), 2000);
-    }
+      const response=await fetch('/api/auth/start',{method:'POST',headers:{Authorization:'Bearer '+session.access_token}});
+      if(!response.ok)throw Error();
+      const {url}=await response.json();
+      window.location.assign(url);
+    } catch {showToast('No se pudo iniciar la conexión con Mercado Libre.', 'error');setLoading(false);}
   };
 
 
@@ -600,59 +427,14 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
         });
         if (err) throw err;
         showToast('¡Sesión iniciada con éxito!', 'success');
-        if (data.user) {
-          if (sellerProfile?.user?.userId) {
-            try {
-              const linkHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-              if (data.session?.access_token || session?.access_token) {
-                linkHeaders['Authorization'] = `Bearer ${data.session?.access_token || session?.access_token}`;
-              }
-              await fetch('/api/user/link', {
-                method: 'POST',
-                headers: linkHeaders,
-                body: JSON.stringify({
-                  meliUserId: sellerProfile.user.userId,
-                  supabaseUserId: data.user.id,
-                  supabaseUserEmail: data.user.email,
-                }),
-              });
-            } catch (linkErr) {
-              console.warn('Error linking user:', linkErr);
-            }
-          }
-          fetchSellerProfile(data.user.email, data.user.id);
-        }
       } else if (authMode === 'signup') {
         const { data, error: err } = await supabaseClient.auth.signUp({
           email: authEmail.trim(),
           password: authPassword,
+          options:{emailRedirectTo:location.origin+'/admin'},
         });
         if (err) throw err;
-        setAuthSuccessMsg('Cuenta creada exitosamente.');
-        showToast('Cuenta creada con éxito en Supabase.', 'success');
-        if (data.user) {
-          if (sellerProfile?.user?.userId) {
-            try {
-              const linkHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-              if (data.session?.access_token || session?.access_token) {
-                linkHeaders['Authorization'] = `Bearer ${data.session?.access_token || session?.access_token}`;
-              }
-              await fetch('/api/user/link', {
-                method: 'POST',
-                headers: linkHeaders,
-                body: JSON.stringify({
-                  meliUserId: sellerProfile.user.userId,
-                  supabaseUserId: data.user.id,
-                  supabaseUserEmail: data.user.email,
-                }),
-              });
-            } catch (linkErr) {
-              console.warn('Error linking user:', linkErr);
-            }
-          }
-          fetchSellerProfile(data.user.email, data.user.id);
-        }
-
+        if(!data.session)setAuthSuccessMsg('Revisá tu correo para confirmar la cuenta. Después iniciá sesión.');
       } else if (authMode === 'magic') {
         const { error: err } = await supabaseClient.auth.signInWithOtp({
           email: authEmail.trim(),
@@ -745,13 +527,13 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
         headers: phoneHeaders,
         body: JSON.stringify({
           meliUserId: sellerProfile?.user?.userId,
-          userEmail: user?.email,
+
           telefono: phoneInput.trim(),
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Error al guardar el teléfono');
-      showToast('¡Número de WhatsApp guardado! Tu cuenta ya está lista para recibir notificaciones.', 'success');
+      showToast('Número guardado. Revisalo y activá los avisos con el interruptor.', 'success');
       setIsEditingPhone(false);
       if (sellerProfile?.user) {
         setSellerProfile({
@@ -791,7 +573,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
         headers: activeHeaders,
         body: JSON.stringify({
           meliUserId: sellerProfile?.user?.userId,
-          userEmail: user?.email,
+
           active: newActiveState,
         }),
       });
@@ -834,8 +616,8 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
         headers,
         body: JSON.stringify({
           meliUserId,
-          supabaseUserId: user?.id,
-          userEmail: user?.email,
+
+
         }),
       });
 
@@ -1267,9 +1049,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
 
               <a
                 className="nav-cta"
-                href={`/auth/mercadolibre${user?.email ? `?userEmail=${encodeURIComponent(user.email)}&userId=${encodeURIComponent(user.id)}` : ''}`}
-                target="_blank"
-                rel="noopener noreferrer"
+                href={user ? "/admin" : "/admin?registro"}
               >
                 <svg className="ml-logo" viewBox="0 0 48 48" aria-hidden="true">
                   <ellipse cx="24" cy="24" rx="22" ry="18" fill="#ffe600" stroke="#263746" strokeWidth="1.8"/>
@@ -1291,16 +1071,14 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
                 <p className="intro">Recibí las consultas de tus compradores en WhatsApp sin tener que entrar a Mercado Libre todo el tiempo.</p>
                 <a
                   className="primary"
-                  href={`/auth/mercadolibre${user?.email ? `?userEmail=${encodeURIComponent(user.email)}&userId=${encodeURIComponent(user.id)}` : ''}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  href={user ? "/admin" : "/admin?registro"}
                 >
                   <svg className="ml-logo" viewBox="0 0 48 48" aria-hidden="true">
                     <ellipse cx="24" cy="24" rx="22" ry="18" fill="#ffe600" stroke="#263746" strokeWidth="1.8"/>
                     <path d="M8 23c4-7 10-9 16-5l4 3 4-3c5-3 9-1 11 3l-8 10c-2 2-5 2-7 0l-4-3-4 3c-2 2-5 1-7-1z" fill="#fff" stroke="#263746" strokeWidth="2" strokeLinejoin="round"/>
                     <path d="m17 21 6 4m8-4-5 5m-9-1 5 4m13-4-5 4" stroke="#263746" strokeWidth="1.7" strokeLinecap="round"/>
                   </svg>
-                  {loading ? 'Conectando con Mercado Libre...' : 'Empezar ahora con Mercado Libre'}
+                  {loading ? 'Conectando con Mercado Libre...' : 'Empezar ahora'}
                 </a>
                 <p className="secure">Sin revisar Mercado Libre a cada rato. Sin complicaciones.</p>
               </div>
@@ -1321,9 +1099,8 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
                     </div>
                     <div className="chat-body">
                       <div className="bubble">Hola, ¿tenés stock de este producto?<small>10:24</small></div>
-                      <div className="bubble sent">¡Hola! Sí, tenemos stock. ¿Te ayudo con algo más?<small>10:25 ✓✓</small></div>
                     </div>
-                    <div className="chat-input">Escribe un mensaje…</div>
+                    <div className="chat-input">Respondé desde Mercado Libre</div>
                   </div>
                 </div>
               </div>
@@ -1460,33 +1237,19 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
                 <div style={{ textAlign: 'center', marginBottom: '24px' }}>
                   <span className="eyebrow">Acceso de Vendedor</span>
                   <h2 style={{ fontSize: '22px', fontWeight: 800, margin: '8px 0', color: '#172b3d' }}>
-                    Panel de Mercado Libre
+                    Acceso a MercadoTools
                   </h2>
                   <p style={{ color: '#637487', fontSize: '13px', margin: 0 }}>
-                    Conecta tu tienda de Mercado Libre para recibir preguntas en WhatsApp o ingresa con tu contraseña.
+                    Ingresá con tu correo y contraseña. Después podés conectar tu tienda.
                   </p>
                 </div>
 
-                {/* Primary Button: Connect with Mercado Libre directly */}
-                <a
-                  href="/auth/mercadolibre"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="primary"
-                  style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '12px 20px', fontSize: '14px', textDecoration: 'none', boxSizing: 'border-box' }}
-                >
-                  <svg className="ml-logo" viewBox="0 0 48 48" aria-hidden="true" style={{ width: '22px', height: '22px' }}>
-                    <ellipse cx="24" cy="24" rx="22" ry="18" fill="#ffe600" stroke="#263746" strokeWidth="1.8"/>
-                    <path d="M8 23c4-7 10-9 16-5l4 3 4-3c5-3 9-1 11 3l-8 10c-2 2-5 2-7 0l-4-3-4 3c-2 2-5 1-7-1z" fill="#fff" stroke="#263746" strokeWidth="2" strokeLinejoin="round"/>
-                    <path d="m17 21 6 4m8-4-5 5m-9-1 5 4m13-4-5 4" stroke="#263746" strokeWidth="1.7" strokeLinecap="round"/>
-                  </svg>
-                  {loading ? 'Conectando...' : 'Iniciar con Mercado Libre'}
-                </a>
-
-                <div style={{ display: 'flex', alignItems: 'center', margin: '24px 0', gap: '10px' }}>
-                  <div style={{ flex: 1, height: '1px', background: '#e2e8f0' }} />
-                  <span style={{ fontSize: '12px', color: '#94a3b8', fontWeight: 600 }}>o inicia sesión con tu contraseña</span>
-                  <div style={{ flex: 1, height: '1px', background: '#e2e8f0' }} />
+                <div style={{display:'flex',gap:8,marginBottom:18}}>
+                  {(['login','signup'] as const).map(mode=><button key={mode} type="button"
+                    aria-pressed={authMode===mode} onClick={()=>{setAuthMode(mode);setAuthError('');setAuthSuccessMsg('');}}
+                    style={{flex:1,padding:10,borderRadius:8,border:0,fontWeight:700,cursor:'pointer',background:authMode===mode?'#ffe600':'#edf2f6'}}>
+                    {mode==='login'?'Iniciar sesión':'Crear cuenta'}
+                  </button>)}
                 </div>
 
                 {authError && (
@@ -1534,7 +1297,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
                     disabled={authLoading}
                     style={{ width: '100%', padding: '11px', background: '#1e293b', color: '#fff', border: 'none', borderRadius: '8px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', marginTop: '4px' }}
                   >
-                    {authLoading ? 'Iniciando sesión...' : 'Iniciar Sesión'}
+                    {authLoading ? 'Procesando…' : authMode==='signup'?'Crear cuenta':'Iniciar sesión'}
                   </button>
                 </form>
               </div>
@@ -1556,12 +1319,12 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
     // Authenticated Seller Panel
     const userProfile = sellerProfile?.user;
     const isConnected = sellerProfile?.connected && Boolean(userProfile);
-    const needsPasswordPrompt = mustCreatePassword || (user && !user.user_metadata?.has_custom_password && !passwordSavedSuccess) || showChangePasswordModal;
+    const needsPasswordPrompt = showChangePasswordModal;
 
     return (
       <div className="home-theme">
         <style>{sharedHomeStyles}</style>
-
+        {toast && <div role="status" style={{position:'fixed',top:10,left:'50%',transform:'translateX(-50%)',zIndex:90,padding:16,borderRadius:10,background:toast.type==='error'?'#9f1239':'#164e42',color:'white'}}>{toast.message}</div>}
         <header>
           <div className="wrap nav">
             <a className="brand" href="/" onClick={(e) => { e.preventDefault(); navigateTo('home'); }}>
@@ -1607,7 +1370,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
                   )}
                 </h1>
                 <p style={{ color: '#637487', fontSize: '16px', margin: 0 }}>
-                  Las preguntas de tus compradores ahora se redirigen automáticamente a WhatsApp.
+                  Conectá tu tienda, revisá el número y activá los avisos por WhatsApp.
                 </p>
               </div>
 
@@ -1621,7 +1384,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
                     <div style={{ flex: 1 }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
                         <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#92400e' }}>
-                          {passwordSavedSuccess ? 'Actualizar contraseña' : '⚠️ Debes crear tu contraseña permanente'}
+                          {passwordSavedSuccess ? 'Actualizar contraseña' : 'Cambiar contraseña'}
                         </h3>
                         <span style={{ fontSize: '11px', fontWeight: 700, background: '#fef3c7', color: '#b45309', padding: '3px 8px', borderRadius: '6px' }}>
                           {passwordSavedSuccess ? 'Modificar' : 'Paso Requerido'}
@@ -1674,7 +1437,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
               )}
 
               {/* Password Configured Notice with Change Option */}
-              {(!mustCreatePassword && (user.user_metadata?.has_custom_password || passwordSavedSuccess) && !showChangePasswordModal) && (
+              {!showChangePasswordModal && (
                 <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '12px', padding: '10px 16px', marginBottom: '20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: '#166534', fontWeight: 600 }}>
                     <span>✅</span>
@@ -1696,7 +1459,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
                 </div>
               ) : isConnected && userProfile ? (
                 <div style={{ background: '#fff', border: '1px solid #e5ebef', borderRadius: '16px', padding: '36px', boxShadow: '0 10px 30px rgba(25, 59, 75, 0.05)' }}>
-                  {/* User Profile Header */}
+                  <button type="button" disabled={loading} onClick={handleStartAuth} style={{float:'right',cursor:'pointer',padding:10,borderRadius:8,border:0,background:'#ffe600'}}>Volver a autorizar la tienda</button>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '16px', paddingBottom: '24px', borderBottom: '1px solid #e5ebef' }}>
                     <div style={{ width: '56px', height: '56px', borderRadius: '50%', background: '#ffe600', border: '2px solid #e2d000', display: 'grid', placeItems: 'center', fontSize: '24px', fontWeight: 800, color: '#243746' }}>
                       {userProfile.nickname ? userProfile.nickname.charAt(0).toUpperCase() : 'ML'}
@@ -1787,7 +1550,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
                           <p style={{ margin: 0, color: '#78350f', fontSize: '13px', lineHeight: 1.5 }}>
                             Para recibir las preguntas de Mercado Libre directamente en tu celular, ingresa el número con código de país (ejemplo: <code>+54 9 11 1234-5678</code>).
                             <br />
-                            <strong>Recién cuando guardes el número tu cuenta estará lista para recibir notificaciones.</strong>
+                            <strong>Después de guardar, revisá el número y activá las notificaciones.</strong>
                           </p>
                         </div>
                       </div>
@@ -1817,7 +1580,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
                           className="primary"
                           style={{ padding: '12px 24px', fontSize: '14px', whiteSpace: 'nowrap' }}
                         >
-                          {savingPhone ? 'Guardando...' : 'Guardar y Activar Notificaciones'}
+                          {savingPhone ? 'Guardando...' : 'Guardar número'}
                         </button>
                         {isEditingPhone && userProfile.telefono && (
                           <button
@@ -1964,7 +1727,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
                     {updatingActive && (
                       <span style={{ fontSize: '12px', color: '#64748b', fontStyle: 'italic', display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <span style={{ display: 'inline-block', width: '10px', height: '10px', border: '2px solid #16a765', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }}></span>
-                        Guardando en meli_token...
+                        Guardando…
                       </span>
                     )}
                   </div>
