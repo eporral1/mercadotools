@@ -1,25 +1,9 @@
 {
   "version": 2,
   "rewrites": [
-    {
-      "source": "/auth/(.*)",
-      "destination": "/api/index"
-    },
-    {
-      "source": "/api/(.*)",
-      "destination": "/api/index"
-    },
-    {
-      "source": "/auth",
-      "destination": "/api/index"
-    },
-    {
-      "source": "/api",
-      "destination": "/api/index"
-    },
-    {
-      "source": "/:path*",
-      "destination": "/index.html"
-    }
+    { "source": "/auth/:path*", "destination": "/api/auth/:path*" },
+    { "source": "/admin", "destination": "/index.html" },
+    { "source": "/settings", "destination": "/index.html" },
+    { "source": "/setting", "destination": "/index.html" }
   ]
 }
