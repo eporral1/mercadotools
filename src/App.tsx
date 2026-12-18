@@ -215,65 +215,41 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
   const sessionRef = useRef<Session | null>(null);
   sessionRef.current = session;
 
-  const isFetchingProfile = useRef(false);
+  const profileRequest = useRef(0);
+  const [profileError, setProfileError] = useState(false);
   const lastFetchedKey = useRef<string | null>(null);
 
   // Fetch safe seller profile for /admin (authenticated with Bearer token)
-  const fetchSellerProfile = useCallback(async (overrideEmail?: string, overrideId?: string) => {
-    const emailParam = overrideEmail !== undefined ? overrideEmail : (userRef.current?.email || '');
-    const idParam = overrideId !== undefined ? overrideId : (userRef.current?.id || '');
-    if (!emailParam && !idParam) {
-      setSellerProfile(null);
-      return;
-    }
-    if (isFetchingProfile.current) return;
+  const fetchSellerProfile = useCallback(async (_email?: string, _id?: string) => {
+    const current = sessionRef.current;
+    if (!current) return;
+    const requestId = ++profileRequest.current;
+    setLoadingProfile(true);
+    setProfileError(false);
     try {
-      isFetchingProfile.current = true;
-      setLoadingProfile(true);
-      const query = `?userEmail=${encodeURIComponent(emailParam)}&userId=${encodeURIComponent(idParam)}`;
-      const headers: Record<string, string> = {};
-      
-      let token = sessionRef.current?.access_token;
-      if (!token && supabaseClient) {
-        try {
-          const { data } = await supabaseClient.auth.getSession();
-          token = data.session?.access_token;
-          if (data.session) {
-            setSession(data.session);
-            setUser(data.session.user);
-            sessionRef.current = data.session;
-            userRef.current = data.session.user;
-          }
-        } catch {}
+      const query = new URLSearchParams({userEmail: current.user.email || '', userId: current.user.id});
+      const res = await fetch('/api/user/profile?' + query, {
+        headers: {Authorization: 'Bearer ' + current.access_token},
+        cache: 'no-store',
+      });
+      if (!res.ok) throw new Error('No se pudo consultar el perfil');
+      const profile = await res.json();
+      if (requestId === profileRequest.current && sessionRef.current?.user.id === current.user.id) {
+        setSellerProfile(profile);
       }
-
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
-      const res = await fetch(`/api/user/profile${query}`, { headers });
-      if (res.ok) {
-        const d = await res.json();
-        setSellerProfile(d);
-      }
-    } catch (err) {
-      console.error('Error fetching seller profile:', err);
+    } catch {
+      if (requestId === profileRequest.current) setProfileError(true);
     } finally {
-      setLoadingProfile(false);
-      isFetchingProfile.current = false;
+      if (requestId === profileRequest.current) setLoadingProfile(false);
     }
-  }, [supabaseClient]);
+  }, []);
 
   useEffect(() => {
-    if (currentPath === 'admin' && user?.id) {
-      const currentKey = `${user.id}_admin`;
-      if (lastFetchedKey.current !== currentKey) {
-        lastFetchedKey.current = currentKey;
-        fetchSellerProfile(user.email, user.id);
-      }
-    } else if (currentPath !== 'admin') {
-      lastFetchedKey.current = null;
-    }
-  }, [currentPath, user?.id, user?.email, fetchSellerProfile]);
+    ++profileRequest.current;
+    setSellerProfile(null);
+    setProfileError(false);
+    if (currentPath === 'admin' && session?.user.id) void fetchSellerProfile();
+  }, [currentPath, session?.user.id, fetchSellerProfile]);
 
   const supabaseInitialized = useRef(false);
   const autoLoginAttempted = useRef(false);
@@ -300,6 +276,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
           type: 'magiclink',
         });
         if (!verifyErr && verifyData?.user) {
+          sessionRef.current = verifyData.session;
           setSession(verifyData.session);
           setUser(verifyData.user);
           setMustCreatePassword(false);
@@ -312,6 +289,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
           password: ticketData.tempPassword,
         });
         if (!signInErr && signInData?.user) {
+          sessionRef.current = signInData.session;
           setSession(signInData.session);
           setUser(signInData.user);
           setMustCreatePassword(!ticketData.isExistingUser);
@@ -369,6 +347,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
 
           // Subscribe to auth state updates without trigger loop
           const { data: authListener } = client.auth.onAuthStateChange((_event, currentSession) => {
+            sessionRef.current = currentSession;
             setSession(currentSession);
             const newUser = currentSession?.user ?? null;
             setUser((prev) => {
@@ -672,6 +651,9 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
     if (!supabaseClient) return;
     try {
       await supabaseClient.auth.signOut();
+      sessionRef.current = null;
+      ++profileRequest.current;
+      setSellerProfile(null);
       setSession(null);
       setUser(null);
       setMustCreatePassword(false);
@@ -853,6 +835,9 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
         }
       }
 
+      sessionRef.current = null;
+      ++profileRequest.current;
+      setSellerProfile(null);
       setSession(null);
       setUser(null);
       setSellerProfile(null);
@@ -1556,6 +1541,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
     // Authenticated Seller Panel
     const userProfile = sellerProfile?.user;
     const isConnected = sellerProfile?.connected && Boolean(userProfile);
+    const checkingProfile = loadingProfile || (!sellerProfile && !profileError);
     const needsPasswordPrompt = mustCreatePassword || (user && !user.user_metadata?.has_custom_password && !passwordSavedSuccess) || showChangePasswordModal;
 
     return (
@@ -1600,7 +1586,7 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
               <div style={{ marginBottom: '25px', textAlign: 'center' }}>
                 <span className="eyebrow">Panel de Vendedor</span>
                 <h1 style={{ fontSize: 'clamp(28px, 4vw, 38px)', margin: '0 auto 12px', textAlign: 'center' }}>
-                  {isConnected ? (
+                  {checkingProfile ? <>Consultando tu cuenta de Mercado Libre…</> : profileError ? <>No pudimos consultar tu cuenta</> : isConnected ? (
                     <>Tu cuenta de Mercado Libre está <em>conectada</em></>
                   ) : (
                     <>Vincula tu cuenta de <em>Mercado Libre</em></>
@@ -1690,7 +1676,11 @@ CREATE POLICY "Permitir operaciones a service_role y anon" ON meli_tokens
                 </div>
               )}
 
-              {loadingProfile ? (
+              {profileError ? (
+                <div role="alert" style={{background:"#fff",padding:24,borderRadius:16,textAlign:"center"}}>
+                  No pudimos consultar tu cuenta. <button className="primary" onClick={() => void fetchSellerProfile()}>Reintentar</button>
+                </div>
+              ) : checkingProfile ? (
                 <div style={{ background: '#fff', border: '1px solid #e5ebef', borderRadius: '16px', padding: '40px', textAlign: 'center', color: '#637487' }}>
                   Cargando información de tu cuenta vinculada...
                 </div>
