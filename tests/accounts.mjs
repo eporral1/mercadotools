@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {randomBytes} from 'node:crypto';
-Object.assign(process.env, {SUPABASE_URL:'https://test.invalid', SUPABASE_SERVICE_ROLE_KEY:'test',
+Object.assign(process.env, {SUPABASE_URL:'https://test.invalid', SUPABASE_SERVICE_ROLE_KEY:'sb_secret_test',
   APP_URL:'https://local.invalid',MELI_CLIENT_ID:'123',MELI_CLIENT_SECRET:'test',
-  DB_ENCRYPTION_KEY:randomBytes(32).toString('hex'),N8N_API_KEY:randomBytes(32).toString('hex')});
+  DB_ENCRYPTION_KEY:randomBytes(32).toString('hex'),WORKER_API_KEY:randomBytes(32).toString('hex')});
 const {app}=await import('../server/app.ts');
 const {decryptFromString}=await import('../server/crypto.ts');
 const server=app.listen(0,'127.0.0.1');
@@ -42,14 +42,21 @@ global.fetch=async(input,init={})=>{
   assert.equal(r.headers.get('authorization'),'Bearer a'+rotations);
   if(p==='/users/me')return json({id:tokenId,nickname:'Tienda'});
   assert.equal(p,'/my/received_questions/search');
-  return json({questions:[{id:5,seller_id:42,text:'Hola',status:'UNANSWERED'}]});
+  return json({total:2,questions:[{id:5+Number(u.searchParams.get('offset')),seller_id:42,text:'Hola',status:'UNANSWERED'}]});
 };
 const post=(path,body={},key='session')=>real(base+'/api/'+path,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify(body)});
-const poll=()=>post('internal/questions',{},process.env.N8N_API_KEY).then(r=>r.json());
+const poll=()=>post('internal/questions',{},process.env.WORKER_API_KEY).then(r=>r.json());
 test('Vinculación, aislamiento y renovación', async t=>{
   t.after(()=>{global.fetch=real;server.close()});
   assert.equal((await post('auth/start',{},'')).status,401);
   assert.equal((await post('internal/questions')).status,401);
+  process.env.SUPABASE_KEY='sb_secret_private';
+  const settings=async()=>real(base+'/api/supabase/client-config').then(r=>r.json());
+  assert.equal((await settings()).key,'');
+  assert.ok((await settings()).missing.includes('SUPABASE_PUBLISHABLE_KEY'));
+  process.env.SUPABASE_KEY='sb_publishable_example';
+  assert.equal((await settings()).key,'sb_publishable_example');
+  assert.deepEqual((await settings()).missing,[]);
   const start=await post('auth/start',{userId:'forged'});
   const cookie=start.headers.get('set-cookie').split(';')[0];
   const state=new URL((await start.json()).url).searchParams.get('state');
@@ -72,7 +79,7 @@ test('Vinculación, aislamiento y renovación', async t=>{
   assert.deepEqual((await poll()).questions,[]);
   assert.equal((await post('user/active',{active:true,meliUserId:42})).status,200);
   const data=await poll();
-  assert.equal(data.questions.length,1);
+  assert.equal(data.questions.length,2);
   assert.ok(!JSON.stringify(data).includes('enc:gcm'));
   assert.equal(rotations,0);
   row.expires_at=new Date(0).toISOString();

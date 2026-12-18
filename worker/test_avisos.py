@@ -1,0 +1,88 @@
+import json
+import sqlite3
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from tempfile import TemporaryDirectory
+from pathlib import Path
+from avisos import run, history, validate_url
+from whatsapp import WhatsApp
+
+
+class Demo(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if self.path == '/api/internal/questions':
+            if self.headers.get('Authorization') != 'Bearer ' + 'x'*40:
+                return self.send_error(401)
+            result = {'questions': self.server.questions, 'failed': []}
+        elif self.path == '/send':
+            self.server.calls.append((data, self.headers.get('Idempotency-Key'), self.headers.get('Authorization')))
+            result = {'success': self.server.success}
+        else:
+            return self.send_error(404)
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(result).encode())
+
+
+class TestWorker(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name)/'test.db'
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), Demo)
+        self.server.calls = []
+        self.server.success = True
+        self.server.questions = [
+            dict(sellerId=i, questionId=1, itemId='MLA123', telefono='54111111111'+str(i), text='¿Stock?')
+            for i in (1, 1, 2)]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        base = 'http://127.0.0.1:' + str(self.server.server_port)
+        self.cfg = dict(APP_URL=base, WORKER_API_KEY='x'*40, WHATSAPP_URL=base+'/send')
+
+    def execute(self, mode):
+        db = history(self.path)
+        try:
+            return run(self.cfg, db, mode)
+        finally:
+            db.close()
+
+    def test_send_once(self):
+        self.assertEqual(self.execute('probar'), 0)
+        self.assertFalse(self.server.calls)
+        for i in range(2):
+            self.assertEqual(self.execute('enviar'), 0)
+        self.assertEqual(len(self.server.calls), 2)
+        for i, (body, event, auth) in enumerate(self.server.calls, 1):
+            self.assertEqual(body['numero'], '54111111111'+str(i))
+            self.assertIn('¿Stock?', body['mensaje'])
+            self.assertEqual(set(body), {'numero', 'mensaje'})
+            self.assertEqual(event, 'mt-'+str(i)+':1')
+            self.assertIsNone(auth)
+
+    def test_skip_old(self):
+        self.assertEqual(self.execute('inicializar'), 0)
+        self.assertEqual(self.execute('enviar'), 0)
+        self.assertFalse(self.server.calls)
+
+    def test_uncertain_result(self):
+        self.server.success = False
+        self.assertEqual(self.execute('enviar'), 1)
+        self.assertEqual(self.execute('enviar'), 1)
+        self.assertEqual(len(self.server.calls), 2)
+
+    def test_local_default(self):
+        self.assertEqual(WhatsApp({}, None).url, 'http://localhost:3000/send')
+        for url in ('http://example.org/send', 'https://example.org/send'):
+            with self.assertRaises(ValueError):
+                validate_url(url, '')
+
+
+if __name__ == '__main__':
+    unittest.main()

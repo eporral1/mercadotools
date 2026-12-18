@@ -13,4 +13,6 @@ coverage/
 .master_key
 *.backup.json
 *.db
+*.db-*
+__pycache__/
 meli_secure_tokens.db

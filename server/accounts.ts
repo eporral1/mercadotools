@@ -13,8 +13,24 @@ function required(value?: string) {
   if (!value?.trim()) throw new Error('Configuration missing');
   return value.trim();
 }
+export function classify(key='') {
+  if(key.startsWith('sb_publishable_'))return 'public';
+  if(key.startsWith('sb_secret_'))return 'server';
+  try {
+    const role=JSON.parse(Buffer.from(key.split('.')[1],'base64url').toString()).role;
+    if(role==='anon')return 'public';
+    if(role==='service_role')return 'server';
+  } catch {}
+  return 'unknown';
+}
+function keys(){
+  const browser=[env.SUPABASE_PUBLISHABLE_KEY,env.SUPABASE_ANON_KEY,env.VITE_SUPABASE_ANON_KEY,
+    env.SUPABASE_PUBLIC_KEY,env.SUPABASE_KEY].find(k=>classify(k)==='public');
+  const server=[env.SUPABASE_SECRET_KEY,env.SUPABASE_SERVICE_ROLE_KEY,env.SUPABASE_KEY].find(k=>classify(k)==='server');
+  return {browser,server};
+}
 function db() {
-  return createClient(required(env.SUPABASE_URL), required(env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_SECRET_KEY),
+  return createClient(required(env.SUPABASE_URL), required(keys().server),
     { auth: { persistSession: false, autoRefreshToken: false } });
 }
 type DB = ReturnType<typeof db>;
@@ -76,10 +92,15 @@ export async function access(client:DB,row:Seller) {
 
 export const accounts=Router();
 accounts.get('/supabase/client-config',(_req,res)=>{
-  const key=env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY || env.SUPABASE_PUBLIC_KEY || '';
-  let valid=key.startsWith('sb_publishable_');
-  try {valid ||= JSON.parse(Buffer.from(key.split('.')[1],'base64url').toString()).role==='anon';} catch {}
-  res.json({url:env.SUPABASE_URL,key:valid?key:'',isConfigured:Boolean(valid && env.SUPABASE_URL)});
+  const {browser,server}=keys();
+  const missing=[
+    !browser && 'SUPABASE_PUBLISHABLE_KEY', !server && 'SUPABASE_SECRET_KEY',
+    ...['SUPABASE_URL','APP_URL','MELI_CLIENT_ID','MELI_CLIENT_SECRET','DB_ENCRYPTION_KEY'].filter(k=>!env[k]?.trim()),
+    (env.WORKER_API_KEY||'').length<32 && 'WORKER_API_KEY'
+  ].filter(Boolean);
+  res.set('Cache-Control','no-store').json({url:env.SUPABASE_URL,key:browser||'',missing,
+    isConfigured:Boolean(browser && env.SUPABASE_URL)});
+
 });
 function member(fn:(req:Request,res:Response,client:DB,id:string)=>Promise<unknown>) {
   return route(async(req,res)=>{
@@ -163,7 +184,7 @@ accounts.post('/user/disconnect-and-delete',member(async(req,res,client,id)=>{
 }));
 
 accounts.post('/internal/questions',route(async(req,res)=>{
-  const key=env.N8N_API_KEY;
+  const key=env.WORKER_API_KEY;
   if(!key || key.length<32)return res.sendStatus(503);
   const actual=Buffer.from(req.get('authorization')||''), expected=Buffer.from('Bearer '+key);
   if(actual.length!==expected.length || !timingSafeEqual(actual,expected))return res.sendStatus(401);
@@ -178,12 +199,22 @@ accounts.post('/internal/questions',route(async(req,res)=>{
       const auth=bearer(await access(client,row));
       const me=await request('/users/me',auth);
       if(String(me.id)!==String(row.user_id))throw Error();
-      const page=await request('/my/received_questions/search?status=UNANSWERED&api_version=4&sort_fields=date_created&sort_types=DESC',auth);
-      if(!Array.isArray(page.questions)||page.questions.some((q:any)=>String(q.seller_id)!==String(row.user_id)))throw Error();
+      const pending=new Map<string,any>();
+      let offset=0;
+      for(let index=0;index<10;index++){
+        const page=await request('/my/received_questions/search?status=UNANSWERED&api_version=4&sort_fields=date_created&sort_types=DESC&limit=50&offset='+offset,auth);
+        if(!Array.isArray(page.questions)||page.questions.some((q:any)=>String(q.seller_id)!==String(row.user_id)))throw Error();
+        const size=pending.size;
+        for(const q of page.questions)pending.set(String(q.id),q);
+        offset+=page.questions.length;
+        const total=Number(page.total ?? page.paging?.total ?? offset);
+        if(offset>=total)break;
+        if(size===pending.size || index===9){failed.push(row.user_id);break;}
+      }
       const current=await client.from(table).select('telefono').eq('user_id',row.user_id)
         .eq('supabase_user_id',row.supabase_user_id).eq('active',true).single();
       if(current.error||!current.data?.telefono||current.data.telefono!==row.telefono)throw Error();
-      for(const q of page.questions)if(q.status==='UNANSWERED' && q.id)
+      for(const q of pending.values())if(q.status==='UNANSWERED' && q.id)
         questions.push({sellerId:row.user_id,telefono:row.telefono,questionId:q.id,itemId:q.item_id,text:q.text});
     }catch{failed.push(row.user_id);}
   }

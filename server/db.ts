@@ -552,10 +552,9 @@ export function getRawSupabaseCredentials(): SupabaseCredentials {
     process.env.SUPABASE_ANON_KEY ||
     process.env.VITE_SUPABASE_ANON_KEY ||
     process.env.SUPABASE_PUBLIC_KEY ||
-    (!serviceKey ? dbKey : '') ||
-    process.env.SUPABASE_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
     '';
-  const effectiveBackendKey = serviceKey || dbKey || anonKey || '';
+  const effectiveBackendKey = serviceKey || dbKey || process.env.SUPABASE_KEY || anonKey || '';
 
   return {
     url,
