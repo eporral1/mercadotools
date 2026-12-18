@@ -186,19 +186,25 @@ export default function App() {
   const sessionRef = useRef<Session | null>(null);
   sessionRef.current = session;
 
+  const profileRequest = useRef(0);
+  const [profileError, setProfileError] = useState(false);
   const fetchSellerProfile = useCallback(async () => {
     const current=sessionRef.current;
     if(!current) return;
+    const requestId = ++profileRequest.current;
     setLoadingProfile(true);
+    setProfileError(false);
     try {
       const response=await fetch('/api/user/profile',{headers:{Authorization:'Bearer '+current.access_token}});
       if(!response.ok) throw Error();
       const profile=await response.json();
-      if(current.user.id===sessionRef.current?.user.id)setSellerProfile(profile);
-    } catch { showToast('No pudimos cargar la tienda. Volvé a intentar.', 'error'); }
-    finally {setLoadingProfile(false);}
+      if(requestId === profileRequest.current && current.user.id===sessionRef.current?.user.id)setSellerProfile(profile);
+    } catch { if(requestId === profileRequest.current) setProfileError(true); }
+    finally {if(requestId === profileRequest.current) setLoadingProfile(false);}
   },[]);
   useEffect(()=>{
+    ++profileRequest.current;
+    setProfileError(false);
     setSellerProfile(null);
     setPhoneInput('');
     setIsEditingPhone(false);
@@ -232,6 +238,7 @@ export default function App() {
 
           // Subscribe to auth state updates without trigger loop
           const { data: authListener } = client.auth.onAuthStateChange((_event, currentSession) => {
+            sessionRef.current = currentSession;
             setSession(currentSession);
             const newUser = currentSession?.user ?? null;
             setUser((prev) => {
@@ -454,6 +461,9 @@ export default function App() {
     if (!supabaseClient) return;
     try {
       await supabaseClient.auth.signOut();
+      sessionRef.current = null;
+      ++profileRequest.current;
+      setSellerProfile(null);
       setSession(null);
       setUser(null);
       setMustCreatePassword(false);
@@ -635,6 +645,9 @@ export default function App() {
         }
       }
 
+      sessionRef.current = null;
+      ++profileRequest.current;
+      setSellerProfile(null);
       setSession(null);
       setUser(null);
       setSellerProfile(null);
@@ -1319,6 +1332,7 @@ export default function App() {
     // Authenticated Seller Panel
     const userProfile = sellerProfile?.user;
     const isConnected = sellerProfile?.connected && Boolean(userProfile);
+    const checkingProfile = loadingProfile || (!sellerProfile && !profileError);
     const needsPasswordPrompt = showChangePasswordModal;
 
     return (
@@ -1363,7 +1377,7 @@ export default function App() {
               <div style={{ marginBottom: '25px', textAlign: 'center' }}>
                 <span className="eyebrow">Panel de Vendedor</span>
                 <h1 style={{ fontSize: 'clamp(28px, 4vw, 38px)', margin: '0 auto 12px', textAlign: 'center' }}>
-                  {isConnected ? (
+                  {checkingProfile ? <>Consultando tu cuenta de Mercado Libre…</> : profileError ? <>No pudimos consultar tu cuenta</> : isConnected ? (
                     <>Tu cuenta de Mercado Libre está <em>conectada</em></>
                   ) : (
                     <>Vincula tu cuenta de <em>Mercado Libre</em></>
@@ -1453,7 +1467,11 @@ export default function App() {
                 </div>
               )}
 
-              {loadingProfile ? (
+              {profileError ? (
+                <div role="alert" style={{background:"#fff",padding:24,borderRadius:16,textAlign:"center"}}>
+                  No pudimos consultar tu cuenta. <button className="primary" onClick={() => void fetchSellerProfile()}>Reintentar</button>
+                </div>
+              ) : checkingProfile ? (
                 <div style={{ background: '#fff', border: '1px solid #e5ebef', borderRadius: '16px', padding: '40px', textAlign: 'center', color: '#637487' }}>
                   Cargando información de tu cuenta vinculada...
                 </div>
