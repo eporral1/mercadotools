@@ -1,3 +1,4 @@
+import { ArrowUpRight, ArrowRight, MessageCircleMore, Store, Smartphone, BellRing } from 'lucide-react';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createClient, SupabaseClient, User, Session } from '@supabase/supabase-js';
 import {
@@ -670,371 +671,18 @@ export default function App() {
     }
   };
 
-  // Shared CSS for Home & Admin views
-  const sharedHomeStyles = `
-    .home-theme {
-      --ink: #172b3d;
-      --muted: #637487;
-      --green: #16a765;
-      --green-dark: #0d8b53;
-      --yellow: #ffe600;
-      --line: #e5ebef;
-      --paper: #ffffff;
-      --wash: #f5f8fa;
-      margin: 0;
-      background: var(--paper);
-      color: var(--ink);
-      font-family: "Segoe UI", Arial, sans-serif;
-      -webkit-font-smoothing: antialiased;
-      min-height: 100vh;
-    }
-
-    .home-theme * { box-sizing: border-box; }
-    .home-theme a { color: inherit; text-decoration: none; }
-
-    .home-theme .wrap {
-      width: min(1080px, calc(100% - 40px));
-      margin-inline: auto;
-    }
-
-    .home-theme header {
-      height: 76px;
-      display: flex;
-      align-items: center;
-      border-bottom: 1px solid var(--line);
-    }
-
-    .home-theme .nav {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 20px;
-    }
-
-    .home-theme .brand {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      font-size: 19px;
-      font-weight: 750;
-      letter-spacing: -.6px;
-      cursor: pointer;
-    }
-
-    .home-theme .brand-mark {
-      width: 38px;
-      height: 28px;
-      border-radius: 50%;
-      background: var(--yellow);
-      border: 1px solid #e2d000;
-      display: grid;
-      place-items: center;
-      font-size: 17px;
-    }
-
-    .home-theme .brand span span { color: var(--green); }
-
-    .home-theme .nav-cta, .home-theme .primary {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      background: var(--yellow);
-      color: #243746;
-      border: 1px solid #e5d200;
-      border-radius: 9px;
-      font-weight: 750;
-      transition: background .18s ease, transform .18s ease;
-      cursor: pointer;
-    }
-
-    .home-theme .nav-cta { padding: 12px 18px; font-size: 14px; }
-    .home-theme .primary { padding: 16px 23px; font-size: 16px; }
-    .home-theme .nav-cta:hover, .home-theme .primary:hover { background: #f1d900; transform: translateY(-1px); }
-    .home-theme .ml-logo { width: 24px; height: 24px; flex: 0 0 auto; }
-
-    .home-theme .hero {
-      padding: 78px 0 84px;
-      background:
-        radial-gradient(ellipse at 78% 45%, #e5f7ee 0, #e5f7ee 20%, transparent 20.5%),
-        linear-gradient(180deg, #fff 0%, #fbfdfd 100%);
-    }
-
-    .home-theme .hero-grid {
-      display: grid;
-      grid-template-columns: 1.02fr .98fr;
-      align-items: center;
-      gap: 64px;
-    }
-
-    .home-theme .eyebrow {
-      display: inline-block;
-      margin-bottom: 20px;
-      padding: 7px 11px;
-      border-radius: 5px;
-      background: #e8f7ef;
-      color: var(--green-dark);
-      text-transform: uppercase;
-      letter-spacing: 1px;
-      font-size: 11px;
-      font-weight: 800;
-    }
-
-    .home-theme h1 {
-      max-width: 520px;
-      margin: 0 0 18px;
-      font-size: clamp(38px, 5vw, 58px);
-      line-height: 1.04;
-      letter-spacing: -2.6px;
-      font-weight: 760;
-    }
-
-    .home-theme h1 em { color: var(--green); font-style: normal; }
-
-    .home-theme .intro {
-      max-width: 445px;
-      margin: 0 0 27px;
-      color: var(--muted);
-      font-size: 18px;
-      line-height: 1.6;
-    }
-
-    .home-theme .secure {
-      margin-top: 14px;
-      color: #7a8997;
-      font-size: 12px;
-    }
-
-    .home-theme .visual {
-      min-height: 355px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      position: relative;
-    }
-
-    .home-theme .question {
-      z-index: 2;
-      width: 218px;
-      position: absolute;
-      left: 0;
-      top: 48px;
-      padding: 0 16px 17px;
-      border: 1px solid #e8edf0;
-      border-radius: 13px;
-      background: white;
-      box-shadow: 0 18px 42px #193b4b12;
-      transform: rotate(-4deg);
-    }
-
-    .home-theme .question-head {
-      margin: 0 -16px 15px;
-      padding: 13px 16px;
-      border-radius: 12px 12px 0 0;
-      background: var(--yellow);
-      color: #263545;
-      font-size: 13px;
-      font-weight: 800;
-    }
-
-    .home-theme .question small { color: var(--muted); font-size: 11px; }
-    .home-theme .question p { margin: 7px 0 0; font-size: 14px; line-height: 1.45; }
-
-    .home-theme .arrow {
-      position: absolute;
-      z-index: 3;
-      left: 43%;
-      top: 43%;
-      color: var(--green);
-      font-size: 38px;
-      font-weight: 400;
-    }
-
-    .home-theme .phone {
-      z-index: 1;
-      width: 245px;
-      padding: 9px;
-      margin-left: 120px;
-      border: 3px solid #263b49;
-      border-radius: 34px;
-      background: #172b37;
-      box-shadow: 0 22px 45px #1d38452b;
-      transform: rotate(2deg);
-    }
-
-    .home-theme .screen {
-      min-height: 350px;
-      overflow: hidden;
-      border-radius: 25px;
-      background: #f5f1e8;
-    }
-
-    .home-theme .status {
-      height: 24px;
-      padding: 5px 13px;
-      color: white;
-      background: #075e54;
-      font-size: 10px;
-      font-weight: 700;
-    }
-
-    .home-theme .chat-head {
-      display: flex;
-      align-items: center;
-      gap: 9px;
-      padding: 12px;
-      background: #087d6c;
-      color: white;
-    }
-
-    .home-theme .avatar {
-      width: 30px;
-      height: 30px;
-      display: grid;
-      place-items: center;
-      border-radius: 50%;
-      background: var(--yellow);
-      color: #273849;
-      font-size: 15px;
-    }
-
-    .home-theme .chat-head strong { display: block; font-size: 13px; }
-    .home-theme .chat-head small { display: block; margin-top: 2px; font-size: 10px; opacity: .8; }
-
-    .home-theme .chat-body {
-      min-height: 250px;
-      padding: 18px 10px;
-      background-color: #f5f1e8;
-      background-image: radial-gradient(#d6d0c4 0.6px, transparent .6px);
-      background-size: 13px 13px;
-    }
-
-    .home-theme .bubble {
-      max-width: 91%;
-      margin-bottom: 12px;
-      padding: 11px 12px;
-      border-radius: 11px;
-      background: white;
-      box-shadow: 0 1px 1px #0000000b;
-      color: #263744;
-      font-size: 12px;
-      line-height: 1.5;
-    }
-
-    .home-theme .bubble.sent { margin-left: auto; background: #d8f8ce; }
-    .home-theme .bubble small { display: block; margin-top: 5px; color: #728477; text-align: right; font-size: 9px; }
-
-    .home-theme .chat-input {
-      margin: 0 9px 10px;
-      padding: 11px;
-      border-radius: 20px;
-      background: white;
-      color: #87939a;
-      font-size: 10px;
-    }
-
-    .home-theme footer {
-      padding: 23px 0;
-      border-top: 1px solid var(--line);
-      color: #7b8995;
-      font-size: 12px;
-    }
-
-    .home-theme .footer-inner { display: flex; justify-content: space-between; align-items: center; gap: 15px; }
-    .home-theme .footer-inner strong { color: var(--ink); }
-
-    .home-theme .how {
-      padding: 54px 0 58px;
-      background: var(--wash);
-      border-top: 1px solid var(--line);
-    }
-
-    .home-theme .how h2 {
-      margin: 0 0 10px;
-      text-align: center;
-      font-size: clamp(25px, 3vw, 32px);
-      letter-spacing: -1px;
-    }
-
-    .home-theme .how-intro {
-      margin: 0 auto 30px;
-      max-width: 470px;
-      text-align: center;
-      color: var(--muted);
-      line-height: 1.6;
-      font-size: 15px;
-    }
-
-    .home-theme .steps {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 18px;
-    }
-
-    .home-theme .step {
-      padding: 23px 22px;
-      background: white;
-      border: 1px solid var(--line);
-      border-radius: 12px;
-    }
-
-    .home-theme .step-number {
-      width: 34px;
-      height: 34px;
-      margin-bottom: 17px;
-      display: grid;
-      place-items: center;
-      border-radius: 9px;
-      background: #e6f7ee;
-      color: var(--green-dark);
-      font-weight: 800;
-    }
-
-    .home-theme .step h3 { margin: 0 0 8px; font-size: 16px; }
-    .home-theme .step p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
-
-    @media (max-width: 760px) {
-      .home-theme header { height: 66px; }
-      .home-theme .wrap { width: min(100% - 32px, 540px); }
-      .home-theme .brand { font-size: 16px; }
-      .home-theme .brand-mark { width: 33px; height: 25px; font-size: 15px; }
-      .home-theme .nav-cta { padding: 10px 12px; font-size: 12px; }
-      .home-theme .hero { padding: 55px 0 50px; background: linear-gradient(180deg, white, #f4fbf7); }
-      .home-theme .hero-grid { grid-template-columns: 1fr; gap: 35px; }
-      .home-theme .steps { grid-template-columns: 1fr; gap: 12px; }
-      .home-theme .how { padding: 42px 0; }
-      .home-theme .step { padding: 19px; }
-      .home-theme h1 { max-width: 540px; font-size: clamp(39px, 10vw, 54px); letter-spacing: -1.9px; }
-      .home-theme .intro { font-size: 16px; }
-      .home-theme .visual { min-height: 330px; max-width: 420px; width: 100%; margin: 0 auto; }
-      .home-theme .question { left: 1%; top: 43px; width: 190px; }
-      .home-theme .question p { font-size: 12px; }
-      .home-theme .arrow { left: 41%; top: 42%; font-size: 31px; }
-      .home-theme .phone { width: 218px; margin-left: 95px; }
-      .home-theme .screen { min-height: 320px; }
-      .home-theme .chat-body { min-height: 220px; }
-      .home-theme .footer-inner { align-items: flex-start; flex-direction: column; }
-    }
-
-    @media (max-width: 390px) {
-      .home-theme .nav-cta { padding: 9px 10px; }
-      .home-theme .visual { transform: scale(.92); transform-origin: top center; margin-bottom: -20px; }
-    }
-  `;
-
   // =========================================================================
   // VIEW 1: HOME (/)
   // =========================================================================
   if (currentPath === 'home') {
     return (
       <div className="home-theme">
-        <style>{sharedHomeStyles}</style>
 
         <header>
           <div className="wrap nav">
-            <a className="brand" href="/" aria-label="ML a WhatsApp, inicio">
-              <span className="brand-mark" aria-hidden="true">🤝</span>
-              <span>ML <span>→</span> WhatsApp</span>
+            <a className="brand" href="/" aria-label="MercadoTools, inicio">
+              <span className="brand-mark" aria-hidden="true"><MessageCircleMore size={24} strokeWidth={2.4}/></span>
+              <span>MercadoTools</span>
             </a>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               {user ? (
@@ -1045,7 +693,7 @@ export default function App() {
                     className="nav-cta"
                     style={{ background: '#fff', border: '1px solid #cbd5e1', padding: '10px 16px' }}
                   >
-                    Mi Panel (/admin)
+                    Mi panel
                   </a>
                   {isUserAdmin && (
                     <a
@@ -1065,90 +713,49 @@ export default function App() {
                   className="nav-cta"
                   style={{ background: '#fff', border: '1px solid #cbd5e1', padding: '10px 16px' }}
                 >
-                  Iniciar Sesión
+                  Iniciar sesión
                 </a>
               )}
 
-              <a
-                className="nav-cta"
-                href={user ? "/admin" : "/admin?registro"}
-              >
-                <svg className="ml-logo" viewBox="0 0 48 48" aria-hidden="true">
-                  <ellipse cx="24" cy="24" rx="22" ry="18" fill="#ffe600" stroke="#263746" strokeWidth="1.8"/>
-                  <path d="M8 23c4-7 10-9 16-5l4 3 4-3c5-3 9-1 11 3l-8 10c-2 2-5 2-7 0l-4-3-4 3c-2 2-5 1-7-1z" fill="#fff" stroke="#263746" strokeWidth="2" strokeLinejoin="round"/>
-                  <path d="m17 21 6 4m8-4-5 5m-9-1 5 4m13-4-5 4" stroke="#263746" strokeWidth="1.7" strokeLinecap="round"/>
-                </svg>
-                {loading ? 'Conectando...' : 'Empezar ahora'}
-              </a>
+              {!user && <a className="nav-cta" href="/admin?registro">Crear cuenta</a>}
             </div>
           </div>
         </header>
-
         <main>
-          <section className="hero" id="conectar">
-            <div className="wrap hero-grid">
-              <div>
-                <span className="eyebrow">Simple y automático</span>
-                <h1>Las preguntas de Mercado Libre, <em>directo a WhatsApp.</em></h1>
-                <p className="intro">Recibí las consultas de tus compradores en WhatsApp sin tener que entrar a Mercado Libre todo el tiempo.</p>
-                <a
-                  className="primary"
-                  href={user ? "/admin" : "/admin?registro"}
-                >
-                  <svg className="ml-logo" viewBox="0 0 48 48" aria-hidden="true">
-                    <ellipse cx="24" cy="24" rx="22" ry="18" fill="#ffe600" stroke="#263746" strokeWidth="1.8"/>
-                    <path d="M8 23c4-7 10-9 16-5l4 3 4-3c5-3 9-1 11 3l-8 10c-2 2-5 2-7 0l-4-3-4 3c-2 2-5 1-7-1z" fill="#fff" stroke="#263746" strokeWidth="2" strokeLinejoin="round"/>
-                    <path d="m17 21 6 4m8-4-5 5m-9-1 5 4m13-4-5 4" stroke="#263746" strokeWidth="1.7" strokeLinecap="round"/>
-                  </svg>
-                  {loading ? 'Conectando con Mercado Libre...' : 'Empezar ahora'}
-                </a>
-                <p className="secure">Sin revisar Mercado Libre a cada rato. Sin complicaciones.</p>
-              </div>
-
-              <div className="visual" aria-label="Ejemplo de una pregunta de Mercado Libre recibida en WhatsApp">
-                <div className="question">
-                  <div className="question-head">🟡 Mercado Libre</div>
-                  <small>Pregunta del comprador</small>
-                  <p>Hola, ¿tenés stock de este producto?</p>
-                </div>
-                <div className="arrow" aria-hidden="true">⟶</div>
-                <div className="phone">
-                  <div className="screen">
-                    <div className="status">9:41 ▴ ▪︎ ▰</div>
-                    <div className="chat-head">
-                      <div className="avatar">🤝</div>
-                      <div><strong>Mis ventas</strong><small>WhatsApp</small></div>
-                    </div>
-                    <div className="chat-body">
-                      <div className="bubble">Hola, ¿tenés stock de este producto?<small>10:24</small></div>
-                    </div>
-                    <div className="chat-input">Respondé desde Mercado Libre</div>
+          <section className="wrap mt-hero" id="conectar">
+            <div>
+              <span className="eyebrow">Avisos para vendedores de Mercado Libre</span>
+              <h1>Las preguntas de tu tienda, <em>en WhatsApp.</em></h1>
+              <p>Recibí la consulta con la foto del producto y el nombre del comprador. Abrí el enlace para responder en Mercado Libre.</p>
+              <a className="primary" href={user ? "/admin" : "/admin?registro"}>
+                {user ? "Ir a mi panel" : "Configurar mis avisos"} <ArrowRight size={19}/>
+              </a>
+              <a className="learn" href="#como-funciona">Cómo funciona</a>
+            </div>
+            <figure className="preview" aria-label="Ejemplo de aviso por WhatsApp">
+              <div className="conversation">
+                <div className="contact"><span className="brand-mark"><MessageCircleMore/></span>MercadoTools</div>
+                <div className="message">
+                  <img src="https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=720&q=85" alt="Auriculares negros sobre fondo amarillo" />
+                  <div className="message-copy">
+                    <strong>Auriculares inalámbricos</strong>
+                    <small>LUCIANA_82 pregunta</small>
+                    <p>Hola, ¿también vienen en blanco?</p>
+                    <span>Responder en Mercado Libre <ArrowUpRight size={15}/></span>
+                    <time>10:24</time>
                   </div>
                 </div>
               </div>
-            </div>
+              <figcaption>Ejemplo de aviso en WhatsApp</figcaption>
+            </figure>
           </section>
-
-          <section className="how" aria-labelledby="how-title">
+          <section className="how" id="como-funciona">
             <div className="wrap">
-              <h2 id="how-title">Así de simple</h2>
-              <p className="how-intro">Configurás tu cuenta una sola vez y las preguntas empiezan a llegar a WhatsApp.</p>
+              <h2>Cómo funciona</h2>
               <div className="steps">
-                <article className="step">
-                  <div className="step-number">1</div>
-                  <h3>Conectá Mercado Libre</h3>
-                  <p>Autorizá el acceso de forma segura desde tu cuenta de vendedor.</p>
-                </article>
-                <article className="step">
-                  <div className="step-number">2</div>
-                  <h3>Elegí dónde recibirlas</h3>
-                  <p>Configurá el número de WhatsApp que va a recibir las consultas.</p>
-                </article>
-                <article className="step">
-                  <div className="step-number">3</div>
-                  <h3>Listo, llegan solas</h3>
-                  <p>Cuando un comprador haga una pregunta, recibís el aviso en WhatsApp.</p>
-                </article>
+                <article><Store/><h3>Conectá tu tienda</h3><p>Ingresá a Mercado Libre y autorizá a MercadoTools a consultar tus preguntas.</p></article>
+                <article><Smartphone/><h3>Elegí el WhatsApp</h3><p>Guardá el número que va a recibir las consultas y activá los avisos.</p></article>
+                <article><BellRing/><h3>Respondé desde el aviso</h3><p>Cuando llegue una consulta, seguí el enlace a Mercado Libre para responderle al comprador.</p></article>
               </div>
             </div>
           </section>
@@ -1157,8 +764,8 @@ export default function App() {
         <footer>
           <div className="wrap footer-inner">
             <div>
-              <strong>ML → WhatsApp</strong>
-              <span style={{ marginLeft: '12px' }}>Las preguntas de tus compradores, donde las necesitás.</span>
+              <strong>MercadoTools</strong>
+              <span style={{ marginLeft: '12px' }}>Avisos de Mercado Libre por WhatsApp.</span>
             </div>
             {isUserAdmin && (
               <a
@@ -1166,7 +773,7 @@ export default function App() {
                 onClick={(e) => { e.preventDefault(); navigateTo('settings'); }}
                 style={{ color: '#94a3b8', fontSize: '11px', textDecoration: 'underline' }}
               >
-                Configuración (/settings)
+                Configuración
               </a>
             )}
           </div>
@@ -1183,12 +790,11 @@ export default function App() {
     if (autoLoggingIn) {
       return (
         <div className="home-theme">
-          <style>{sharedHomeStyles}</style>
           <header>
             <div className="wrap nav">
               <a className="brand" href="/" onClick={(e) => { e.preventDefault(); navigateTo('home'); }}>
-                <span className="brand-mark" aria-hidden="true">🤝</span>
-                <span>ML <span>→</span> WhatsApp</span>
+                <span className="brand-mark" aria-hidden="true"><MessageCircleMore size={24} strokeWidth={2.4}/></span>
+              <span>MercadoTools</span>
               </a>
             </div>
           </header>
@@ -1213,12 +819,11 @@ export default function App() {
     if (authChecking) {
       return (
         <div className="home-theme">
-          <style>{sharedHomeStyles}</style>
           <header>
             <div className="wrap nav">
               <a className="brand" href="/" onClick={(e) => { e.preventDefault(); navigateTo('home'); }}>
-                <span className="brand-mark" aria-hidden="true">🤝</span>
-                <span>ML <span>→</span> WhatsApp</span>
+                <span className="brand-mark" aria-hidden="true"><MessageCircleMore size={24} strokeWidth={2.4}/></span>
+              <span>MercadoTools</span>
               </a>
             </div>
           </header>
@@ -1233,13 +838,12 @@ export default function App() {
     if (!user) {
       return (
         <div className="home-theme">
-          <style>{sharedHomeStyles}</style>
 
           <header>
             <div className="wrap nav">
               <a className="brand" href="/" onClick={(e) => { e.preventDefault(); navigateTo('home'); }}>
-                <span className="brand-mark" aria-hidden="true">🤝</span>
-                <span>ML <span>→</span> WhatsApp</span>
+                <span className="brand-mark" aria-hidden="true"><MessageCircleMore size={24} strokeWidth={2.4}/></span>
+              <span>MercadoTools</span>
               </a>
 
               <a
@@ -1257,9 +861,9 @@ export default function App() {
             <div className="wrap">
               <div style={{ maxWidth: '460px', margin: '0 auto', background: '#fff', border: '1px solid #e5ebef', borderRadius: '16px', padding: '36px', boxShadow: '0 10px 30px rgba(25, 59, 75, 0.05)' }}>
                 <div style={{ textAlign: 'center', marginBottom: '24px' }}>
-                  <span className="eyebrow">Acceso de Vendedor</span>
+                  <span className="eyebrow">Portal de vendedores</span>
                   <h2 style={{ fontSize: '22px', fontWeight: 800, margin: '8px 0', color: '#172b3d' }}>
-                    Acceso a MercadoTools
+                    {authMode === 'signup' ? 'Creá tu cuenta' : 'Ingresá a MercadoTools'}
                   </h2>
                   <p style={{ color: '#637487', fontSize: '13px', margin: 0 }}>
                     Ingresá con tu correo y contraseña. Después podés conectar tu tienda.
@@ -1329,8 +933,8 @@ export default function App() {
           <footer>
             <div className="wrap footer-inner">
               <div>
-                <strong>ML → WhatsApp</strong>
-                <span style={{ marginLeft: '12px' }}>Las preguntas de tus compradores, donde las necesitás.</span>
+                <strong>MercadoTools</strong>
+                <span style={{ marginLeft: '12px' }}>Avisos de Mercado Libre por WhatsApp.</span>
               </div>
             </div>
           </footer>
@@ -1346,13 +950,12 @@ export default function App() {
 
     return (
       <div className="home-theme">
-        <style>{sharedHomeStyles}</style>
         {toast && <div role="status" style={{position:'fixed',top:10,left:'50%',transform:'translateX(-50%)',zIndex:90,padding:16,borderRadius:10,background:toast.type==='error'?'#9f1239':'#164e42',color:'white'}}>{toast.message}</div>}
         <header>
           <div className="wrap nav">
             <a className="brand" href="/" onClick={(e) => { e.preventDefault(); navigateTo('home'); }}>
-              <span className="brand-mark" aria-hidden="true">🤝</span>
-              <span>ML <span>→</span> WhatsApp</span>
+              <span className="brand-mark" aria-hidden="true"><MessageCircleMore size={24} strokeWidth={2.4}/></span>
+              <span>MercadoTools</span>
             </a>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -1367,7 +970,7 @@ export default function App() {
                   className="nav-cta"
                   style={{ padding: '6px 12px', fontSize: '12px', background: '#f8fafc', border: '1px solid #cbd5e1' }}
                 >
-                  ⚙️ Configuración (/settings)
+                  ⚙️ Configuración
                 </a>
               )}
               <button
@@ -1384,16 +987,16 @@ export default function App() {
           <div className="wrap">
             <div style={{ maxWidth: '680px', margin: '0 auto' }}>
               <div style={{ marginBottom: '25px', textAlign: 'center' }}>
-                <span className="eyebrow">Panel de Vendedor</span>
+                <span className="eyebrow">Tu tienda</span>
                 <h1 style={{ fontSize: 'clamp(28px, 4vw, 38px)', margin: '0 auto 12px', textAlign: 'center' }}>
                   {checkingProfile ? <>Consultando tu cuenta de Mercado Libre…</> : profileError ? <>No pudimos consultar tu cuenta</> : isConnected ? (
-                    <>Tu cuenta de Mercado Libre está <em>conectada</em></>
+                    <><em>Mercado Libre conectado</em></>
                   ) : (
-                    <>Vincula tu cuenta de <em>Mercado Libre</em></>
+                    <>Vinculá tu cuenta de <em>Mercado Libre</em></>
                   )}
                 </h1>
                 <p style={{ color: '#637487', fontSize: '16px', margin: 0 }}>
-                  Conectá tu tienda, revisá el número y activá los avisos por WhatsApp.
+                  {isConnected ? 'Administrá el número de WhatsApp y los avisos de tu tienda.' : 'Conectá tu tienda para configurar los avisos por WhatsApp.'}
                 </p>
               </div>
 
@@ -1486,9 +1089,9 @@ export default function App() {
                 </div>
               ) : isConnected && userProfile ? (
                 <div style={{ background: '#fff', border: '1px solid #e5ebef', borderRadius: '16px', padding: '36px', boxShadow: '0 10px 30px rgba(25, 59, 75, 0.05)' }}>
-                  <section style={{marginBottom: 24, padding: 16, border: '1px solid #cbd5e1', borderRadius: 12}}>
-                    <h3 style={{marginTop: 0}}>Enviar pregunta real de prueba</h3>
-                    <p>Conectá otra cuenta de Mercado Libre como compradora. La pregunta se publicará en tu publicación.</p>
+                  <details style={{marginBottom: 24, padding: 16, border: '1px solid #cbd5e1', borderRadius: 12}}>
+                    <summary>Probar con una cuenta compradora</summary>
+                    <p>Usá dos cuentas de prueba. Mercado Libre registrará la pregunta en el artículo de prueba.</p>
                     <button className="primary" type="button" disabled={testBusy || !session} onClick={async()=>{
                       if(!session)return;
                       setTestBusy(true); setTestMessage('');
@@ -1525,7 +1128,7 @@ export default function App() {
                       </button>
                     </form>
                     {testMessage && <p role="status">{testMessage}</p>}
-                  </section>
+                  </details>
                   <button type="button" disabled={loading} onClick={handleStartAuth} style={{float:'right',cursor:'pointer',padding:10,borderRadius:8,border:0,background:'#ffe600'}}>Volver a autorizar la tienda</button>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '16px', paddingBottom: '24px', borderBottom: '1px solid #e5ebef' }}>
                     <div style={{ width: '56px', height: '56px', borderRadius: '50%', background: '#ffe600', border: '2px solid #e2d000', display: 'grid', placeItems: 'center', fontSize: '24px', fontWeight: 800, color: '#243746' }}>
@@ -1917,8 +1520,8 @@ export default function App() {
         <footer>
           <div className="wrap footer-inner">
             <div>
-              <strong>ML → WhatsApp</strong>
-              <span style={{ marginLeft: '12px' }}>Las preguntas de tus compradores, donde las necesitás.</span>
+              <strong>MercadoTools</strong>
+              <span style={{ marginLeft: '12px' }}>Avisos de Mercado Libre por WhatsApp.</span>
             </div>
             {isUserAdmin && (
               <a
@@ -1926,7 +1529,7 @@ export default function App() {
                 onClick={(e) => { e.preventDefault(); navigateTo('settings'); }}
                 style={{ color: '#94a3b8', fontSize: '11px', textDecoration: 'underline' }}
               >
-                Configuración (/settings)
+                Configuración
               </a>
             )}
           </div>
@@ -1941,12 +1544,11 @@ export default function App() {
   if (authChecking) {
     return (
       <div className="home-theme">
-        <style>{sharedHomeStyles}</style>
         <header>
           <div className="wrap nav">
             <a className="brand" href="/" onClick={(e) => { e.preventDefault(); navigateTo('home'); }}>
-              <span className="brand-mark" aria-hidden="true">🤝</span>
-              <span>ML <span>→</span> WhatsApp</span>
+              <span className="brand-mark" aria-hidden="true"><MessageCircleMore size={24} strokeWidth={2.4}/></span>
+              <span>MercadoTools</span>
             </a>
           </div>
         </header>
@@ -1960,12 +1562,11 @@ export default function App() {
   if (!isUserAdmin) {
     return (
       <div className="home-theme">
-        <style>{sharedHomeStyles}</style>
         <header>
           <div className="wrap nav">
             <a className="brand" href="/" onClick={(e) => { e.preventDefault(); navigateTo('home'); }}>
-              <span className="brand-mark" aria-hidden="true">🤝</span>
-              <span>ML <span>→</span> WhatsApp</span>
+              <span className="brand-mark" aria-hidden="true"><MessageCircleMore size={24} strokeWidth={2.4}/></span>
+              <span>MercadoTools</span>
             </a>
             <a
               href="/"
@@ -2156,7 +1757,7 @@ export default function App() {
                   authMode === 'login' ? 'bg-amber-400 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Iniciar Sesión
+                Iniciar sesión
               </button>
               <button
                 type="button"
@@ -2240,7 +1841,7 @@ export default function App() {
                   {authLoading
                     ? 'Verificando con Supabase...'
                     : authMode === 'login'
-                    ? 'Iniciar Sesión'
+                    ? 'Iniciar sesión'
                     : authMode === 'signup'
                     ? 'Crear Cuenta en Supabase'
                     : 'Enviar Enlace Mágico'}
