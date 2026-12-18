@@ -220,3 +220,24 @@ accounts.post('/internal/questions',route(async(req,res)=>{
   }
   res.json({questions,failed});
 }));
+
+accounts.get('/user/pending-questions',member(async(_req,res,client,id)=>{
+  const {data:row,error}=await client.from(table).select('*').eq('supabase_user_id',id).maybeSingle();
+  if(error)throw error;
+  if(!row)return res.status(409).json({error:'Vinculá tu cuenta de Mercado Libre.'});
+  const auth=bearer(await access(client,row as Seller));
+  const me=await request('/users/me',auth);
+  if(String(me.id)!==String(row.user_id))throw Error();
+  const pending=new Map<string,any>();
+  let offset=0;
+  for(let index=0;index<10;index++){
+    const page=await request('/my/received_questions/search?status=UNANSWERED&api_version=4&sort_fields=date_created&sort_types=DESC&limit=50&offset='+offset,auth);
+    if(!Array.isArray(page.questions)||page.questions.some((q:any)=>String(q.seller_id)!==String(row.user_id)))throw Error();
+    const size=pending.size;
+    for(const q of page.questions)if(q.status==='UNANSWERED')pending.set(String(q.id),{id:q.id,text:q.text,itemId:q.item_id});
+    offset+=page.questions.length;
+    const total=Number(page.total??page.paging?.total??offset);
+    if(offset>=total)return res.json({questions:[...pending.values()],truncated:false});
+    if(size===pending.size || index===9)return res.json({questions:[...pending.values()],truncated:true});
+  }
+}));
