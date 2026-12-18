@@ -4,10 +4,20 @@ import subprocess
 import sys
 from urllib.request import build_opener
 
-from avisos import HERE, NoRedirect, config, validate_url
+from avisos import HERE, NoRedirect, config, validate_url, prepare
+
+
+def demo():
+    _, body = prepare(dict(sellerId=1, questionId=2, telefono="540000000000",
+                           itemId="MLA-DEMO", text="Hola, ¿tenés stock en color negro?"))
+    print("Simulación local. Sin envío ni registro.\n")
+    print(body["mensaje"])
 
 
 def main():
+    if "--demo" in sys.argv:
+        demo()
+        return
     env = HERE / ".env"
     if not env.exists():
         template = (HERE / ".env.example").read_text(encoding="utf-8-sig")
@@ -39,10 +49,14 @@ def main():
         print("2  Probar sin enviar")
         print("3  Marcar las pendientes actuales para no avisarlas")
         print("4  Iniciar envíos reales cada 2 minutos")
+        print("6  Simular una pregunta sin enviar ni usar Mercado Libre")
         print("5  Revisar entregas dudosas\n0  Salir")
         option = input("Opción: ").strip()
         if option == "0":
             break
+        if option == "6":
+            demo()
+            continue
         if option == "1":
             subprocess.run(["notepad.exe", str(env)], check=False)
             print("Volvé a abrir el iniciador para actualizar el diagnóstico.")
