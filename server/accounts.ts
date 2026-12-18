@@ -8,6 +8,7 @@ const env = process.env;
 const table = 'meli_tokens';
 const api = 'https://api.mercadolibre.com';
 const cookie = 'mt_oauth';
+const buyerCookie = 'mt_test_buyer';
 const opts = { httpOnly: true, sameSite: 'lax' as const, path: '/', secure: env.NODE_ENV === 'production' || !!env.VERCEL };
 function required(value?: string) {
   if (!value?.trim()) throw new Error('Configuration missing');
@@ -125,12 +126,18 @@ export const callback=route(async(req,res)=>{
   try {
     required(env.DB_ENCRYPTION_KEY);
     const value=req.headers.cookie?.split(/;\s*/).find(x=>x.startsWith(cookie+'='))?.slice(cookie.length+1);
-    const saved=verifyCompactToken<{owner:string;state:string}>(value||'',600000);
+    const saved=verifyCompactToken<{owner:string;state:string;purpose?:string}>(value||'',600000);
     res.clearCookie(cookie,opts);
     const {code,state}=req.query;
     if(!saved?.owner || !state || saved.state!==state || typeof code!=='string' || !code)return fail();
     const client=db();
     const t=await exchange({grant_type:'authorization_code',code,redirect_uri:redirectUri()});
+    if(saved.purpose==='buyer'){
+      const seller=await client.from(table).select('user_id').eq('supabase_user_id',saved.owner).maybeSingle();
+      if(seller.error || !seller.data || String(seller.data.user_id)===t.id)return res.redirect('/admin?buyer_test=wrong_account');
+      res.cookie(buyerCookie,createCompactToken({owner:saved.owner,buyer:t.id,token:t.token}),{...opts,maxAge:600000});
+      return res.redirect('/admin?buyer_test=ok');
+    }
     const me=await request('/users/me',bearer(t.token));
     if(String(me.id)!==t.id)return fail();
     const old=await client.from(table).select('supabase_user_id').eq('user_id',t.id).maybeSingle();
@@ -221,23 +228,32 @@ accounts.post('/internal/questions',route(async(req,res)=>{
   res.json({questions,failed});
 }));
 
-accounts.get('/user/pending-questions',member(async(_req,res,client,id)=>{
-  const {data:row,error}=await client.from(table).select('*').eq('supabase_user_id',id).maybeSingle();
-  if(error)throw error;
-  if(!row)return res.status(409).json({error:'Vincul� tu cuenta de Mercado Libre.'});
-  const auth=bearer(await access(client,row as Seller));
+accounts.post('/test-buyer/start',member(async(_req,res,client,owner)=>{
+  const seller=await client.from(table).select('user_id').eq('supabase_user_id',owner).maybeSingle();
+  if(seller.error || !seller.data)return res.status(409).json({error:'Vinculá primero la cuenta vendedora.'});
+  const state=randomBytes(32).toString('hex');
+  const url=buildAuthUrl({state,redirectUri:redirectUri(),clientId:required(env.MELI_CLIENT_ID),country:env.MELI_COUNTRY});
+  res.clearCookie(buyerCookie,opts);
+  res.cookie(cookie,createCompactToken({state,owner,purpose:'buyer'}),{...opts,maxAge:600000}).json({url});
+}));
+
+accounts.post('/test-buyer/question',member(async(req,res,client,owner)=>{
+  const raw=req.headers.cookie?.split(/;\s*/).find(x=>x.startsWith(buyerCookie+'='))?.slice(buyerCookie.length+1);
+  const buyer=verifyCompactToken<{owner:string;buyer:string;token:string}>(raw||'',600000);
+  if(!buyer || buyer.owner!==owner)return res.status(401).json({error:'Conectá la cuenta compradora de prueba.'});
+  const {itemId,text}=req.body||{};
+  if(typeof itemId!=='string' || !/^[A-Z]{3}\d+$/.test(itemId) || typeof text!=='string' || !text.trim() || text.length>1000)
+    return res.status(400).json({error:'Ingresá el ID de publicación y una pregunta válida.'});
+  const seller=await client.from(table).select('user_id').eq('supabase_user_id',owner).maybeSingle();
+  if(seller.error || !seller.data || String(seller.data.user_id)===buyer.buyer)return res.sendStatus(403);
+  const auth=bearer(buyer.token);
   const me=await request('/users/me',auth);
-  if(String(me.id)!==String(row.user_id))throw Error();
-  const pending=new Map<string,any>();
-  let offset=0;
-  for(let index=0;index<10;index++){
-    const page=await request('/my/received_questions/search?status=UNANSWERED&api_version=4&sort_fields=date_created&sort_types=DESC&limit=50&offset='+offset,auth);
-    if(!Array.isArray(page.questions)||page.questions.some((q:any)=>String(q.seller_id)!==String(row.user_id)))throw Error();
-    const size=pending.size;
-    for(const q of page.questions)if(q.status==='UNANSWERED')pending.set(String(q.id),{id:q.id,text:q.text,itemId:q.item_id});
-    offset+=page.questions.length;
-    const total=Number(page.total??page.paging?.total??offset);
-    if(offset>=total)return res.json({questions:[...pending.values()],truncated:false});
-    if(size===pending.size || index===9)return res.json({questions:[...pending.values()],truncated:true});
-  }
+  const item=await request('/items/'+itemId,auth);
+  if(String(me.id)!==buyer.buyer || String(item.seller_id)!==String(seller.data.user_id))return res.status(403).json({error:'La publicación debe pertenecer a tu cuenta vendedora.'});
+  const response=await fetch(api+'/questions',{method:'POST',headers:{...auth.headers,'Content-Type':'application/json'},
+    body:JSON.stringify({item_id:itemId,text:text.trim()}),signal:AbortSignal.timeout(10000),redirect:'error'});
+  if(!response.ok)return res.status(422).json({error:'Mercado Libre rechazó la pregunta (HTTP '+response.status+'). Revisá la publicación y la cuenta compradora.'});
+  const question=await response.json();
+  if(!question.id)throw Error();
+  res.json({id:question.id,status:question.status});
 }));

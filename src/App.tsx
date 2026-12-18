@@ -188,9 +188,14 @@ export default function App() {
 
   const profileRequest = useRef(0);
   const [profileError, setProfileError] = useState(false);
-  const [pendingQuestions, setPendingQuestions] = useState<Array<{id:number; text:string; itemId:string}>>([]);
-  const [pendingStatus, setPendingStatus] = useState('');
-  const [pendingLoading, setPendingLoading] = useState(false);
+  const [testItemId,setTestItemId]=useState('');
+  const [testText,setTestText]=useState('');
+  const [testBusy,setTestBusy]=useState(false);
+  const [testMessage,setTestMessage]=useState(() => {
+    const result=new URLSearchParams(window.location.search).get('buyer_test');
+    return result==='ok' ? 'Cuenta compradora conectada por 10 minutos.' :
+      result==='wrong_account' ? 'Usá una cuenta compradora distinta de la vendedora.' : '';
+  });
 
   const fetchSellerProfile = useCallback(async () => {
     const current=sessionRef.current;
@@ -1482,25 +1487,44 @@ export default function App() {
               ) : isConnected && userProfile ? (
                 <div style={{ background: '#fff', border: '1px solid #e5ebef', borderRadius: '16px', padding: '36px', boxShadow: '0 10px 30px rgba(25, 59, 75, 0.05)' }}>
                   <section style={{marginBottom: 24, padding: 16, border: '1px solid #cbd5e1', borderRadius: 12}}>
-                    <h3 style={{marginTop: 0}}>Preguntas pendientes de Mercado Libre</h3>
-                    <button className="primary" type="button" disabled={pendingLoading || !session}
-                      onClick={async () => {
-                        if(!session)return;
-                        setPendingLoading(true); setPendingStatus(''); setPendingQuestions([]);
-                        try {
-                          const response=await fetch('/api/user/pending-questions',{headers:{Authorization:'Bearer '+session.access_token}});
-                          const data=await response.json();
-                          if(!response.ok)throw new Error(data.error || 'No se pudo consultar Mercado Libre.');
-                          setPendingQuestions(data.questions);
-                          setPendingStatus(data.truncated ? 'Se alcanzó el límite de consulta. Puede haber más preguntas.' :
-                            data.questions.length ? 'Consulta completada.' : 'No hay preguntas pendientes.');
-                        } catch(error) {
-                          setPendingStatus(error instanceof Error ? error.message : 'Error al consultar.');
-                        } finally { setPendingLoading(false); }
-                      }}>{pendingLoading ? 'Consultando…' : 'Buscar preguntas pendientes'}</button>
-                    {pendingStatus && <p role="status">{pendingStatus}</p>}
-                    <ul>{pendingQuestions.map(q=><li key={q.id}><strong>{q.text}</strong><br/>Publicación {q.itemId} · Pregunta {q.id}</li>)}</ul>
-                    <p style={{fontSize:12}}>Consulta las preguntas reales de tu cuenta vinculada. No envía mensajes.</p>
+                    <h3 style={{marginTop: 0}}>Enviar pregunta real de prueba</h3>
+                    <p>Conectá otra cuenta de Mercado Libre como compradora. La pregunta se publicará en tu publicación.</p>
+                    <button className="primary" type="button" disabled={testBusy || !session} onClick={async()=>{
+                      if(!session)return;
+                      setTestBusy(true); setTestMessage('');
+                      try {
+                        const r=await fetch('/api/test-buyer/start',{method:'POST',headers:{Authorization:'Bearer '+session.access_token}});
+                        const d=await r.json();
+                        if(!r.ok)throw new Error(d.error || 'No se pudo conectar la cuenta.');
+                        window.location.assign(d.url);
+                      }catch(e){setTestMessage(e instanceof Error?e.message:'Error de conexión.');}
+                      finally{setTestBusy(false);}
+                    }}>Conectar cuenta compradora</button>
+                    <form style={{marginTop:12}} onSubmit={async event=>{
+                      event.preventDefault();
+                      if(!session || testBusy)return;
+                      setTestBusy(true); setTestMessage('');
+                      try{
+                        const r=await fetch('/api/test-buyer/question',{method:'POST',
+                          headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
+                          body:JSON.stringify({itemId:testItemId.trim().toUpperCase(),text:testText.trim()})});
+                        const d=await r.json();
+                        if(!r.ok)throw new Error(d.error || 'Conectá la cuenta compradora e intentá de nuevo.');
+                        setTestMessage('Pregunta enviada a Mercado Libre. ID '+d.id+' · Estado '+d.status);
+                      }catch(e){setTestMessage(e instanceof Error?e.message:'Error al enviar.');}
+                      finally{setTestBusy(false);}
+                    }}>
+                      <input required value={testItemId} onChange={e=>setTestItemId(e.target.value)}
+                        placeholder="ID de publicación, ej. MLA123456789" aria-label="ID de publicación"
+                        style={{padding:10,width:'100%',border:'1px solid #cbd5e1',borderRadius:8}} />
+                      <input required maxLength={1000} value={testText} onChange={e=>setTestText(e.target.value)}
+                        placeholder="¿Tenés stock?" aria-label="Pregunta real"
+                        style={{padding:10,width:'100%',marginTop:8,border:'1px solid #cbd5e1',borderRadius:8}} />
+                      <button className="primary" disabled={testBusy || !session} type="submit" style={{marginTop:10}}>
+                        {testBusy?'Procesando…':'Enviar pregunta real a Mercado Libre'}
+                      </button>
+                    </form>
+                    {testMessage && <p role="status">{testMessage}</p>}
                   </section>
                   <button type="button" disabled={loading} onClick={handleStartAuth} style={{float:'right',cursor:'pointer',padding:10,borderRadius:8,border:0,background:'#ffe600'}}>Volver a autorizar la tienda</button>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '16px', paddingBottom: '24px', borderBottom: '1px solid #e5ebef' }}>
