@@ -176,7 +176,13 @@ def main():
         while True:
             try:
                 status = run(cfg, db, args.modo)
-            except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as exc:
+            except ImportError:
+                print("Falta instalar cryptography. Ejecutá: python -m pip install -r requirements.txt", file=sys.stderr, flush=True)
+                return 2
+            except ValueError as exc:
+                print("Configuración o datos inválidos:", str(exc), file=sys.stderr, flush=True)
+                status = 2
+            except (OSError, KeyError, TypeError, sqlite3.Error) as exc:
                 print("Error de configuración, conexión o datos:", type(exc).__name__,
                       getattr(exc, "code", ""), file=sys.stderr)
                 status = 2
